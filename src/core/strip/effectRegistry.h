@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "effect.h"
+#include "fireEffect.h"
 #include "sparkEffect.h"
 
 namespace core
@@ -14,6 +15,7 @@ namespace strip
 #define STRIP_PARAM_COUNT(a) static_cast<uint8_t>(sizeof(a) / sizeof((a)[0]))
 
 inline const EffectInfo kEffects[] = {
+    {1, "fire", "Fire", kFireParams, kFireParamCount, createFire},
     {2, "spark", "Spark", kSparkParams, STRIP_PARAM_COUNT(kSparkParams), createSpark},
 };
 

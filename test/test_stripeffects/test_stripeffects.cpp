@@ -12,6 +12,8 @@ void tearDown(void) {}
 void test_registry_dmx_values_are_permanent(void)
 {
     // Golden: never change these lines; only update the nullptr line when a new effect is appended.
+    TEST_ASSERT_NOT_NULL(findEffectByDmxValue(1));
+    TEST_ASSERT_EQUAL_STRING("fire", findEffectByDmxValue(1)->id);
     TEST_ASSERT_NOT_NULL(findEffectByDmxValue(2));
     TEST_ASSERT_EQUAL_STRING("spark", findEffectByDmxValue(2)->id);
     TEST_ASSERT_NULL(findEffectByDmxValue(0));
@@ -97,6 +99,61 @@ void test_spark_extreme_lengths(void)
     }
 }
 
+static std::unique_ptr<Effect> makeFire(uint16_t len, const std::vector<StripParam> &stored)
+{
+    const EffectInfo *f = findEffectById("fire");
+    int32_t p[MAX_EFFECT_PARAMS];
+    resolveParams(*f, stored, p);
+    return f->create(len, p);
+}
+
+void test_fire_idle_is_uniform_default_heat(void)
+{
+    std::vector<Rgb> f(30);
+    Rng rng(1);
+    auto e = makeFire(30, {{"fire", "sparking", 0}});
+    for (int i = 0; i < 5; i++)
+        e->render(f.data(), 30, rng);
+    for (const Rgb &c : f)
+        TEST_ASSERT_TRUE(c == heatColor(85));
+}
+
+void test_fire_flames_vary_heat(void)
+{
+    std::vector<Rgb> f(100);
+    Rng rng(7);
+    auto e = makeFire(100, {});
+    bool varied = false;
+    for (int i = 0; i < 200; i++)
+    {
+        e->render(f.data(), 100, rng);
+        for (const Rgb &c : f)
+            varied |= c != heatColor(85);
+    }
+    TEST_ASSERT_TRUE(varied);
+}
+
+void test_fire_min_width_above_max_width(void)
+{
+    std::vector<Rgb> f(60);
+    Rng rng(5);
+    auto e = makeFire(60, {{"fire", "minWidth", 20}, {"fire", "maxWidth", 5}, {"fire", "minHeat", 200}, {"fire", "maxHeat", 10}});
+    for (int i = 0; i < 200; i++)
+        e->render(f.data(), 60, rng);
+}
+
+void test_fire_extreme_lengths(void)
+{
+    for (uint16_t len : {uint16_t(1), uint16_t(300)})
+    {
+        std::vector<Rgb> f(len);
+        Rng rng(3);
+        auto e = makeFire(len, {{"fire", "sparking", 255}});
+        for (int i = 0; i < 500; i++)
+            e->render(f.data(), len, rng);
+    }
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -105,5 +162,9 @@ int main(int, char **)
     RUN_TEST(test_resolve_params_defaults_clamp_and_ignore);
     RUN_TEST(test_spark_background_and_peak);
     RUN_TEST(test_spark_extreme_lengths);
+    RUN_TEST(test_fire_idle_is_uniform_default_heat);
+    RUN_TEST(test_fire_flames_vary_heat);
+    RUN_TEST(test_fire_min_width_above_max_width);
+    RUN_TEST(test_fire_extreme_lengths);
     return UNITY_END();
 }
