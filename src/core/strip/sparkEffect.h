@@ -52,6 +52,7 @@ public:
             for (size_t i = 0; i < _pos.size(); i++)
             {
                 if (_progress[i] == 0)
+                // cppcheck-suppress useStlAlgorithm
                 {
                     _pos[i] = y;
                     _progress[i] = static_cast<uint8_t>(_fade + 1);

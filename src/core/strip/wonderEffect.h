@@ -197,6 +197,7 @@ private:
         for (size_t i = 0; i < _sparks.size(); i++)
         {
             if (_sparkProgress[i] == 0)
+            // cppcheck-suppress useStlAlgorithm
             {
                 _sparks[i] = y;
                 _sparkProgress[i] = ANIMATION_LENGTH + 1;

@@ -29,7 +29,7 @@ struct StripParam
 {
     std::string effect;
     std::string key;
-    int32_t value;
+    int32_t value = 0;
 };
 
 class Effect
@@ -64,6 +64,7 @@ inline void resolveParams(const EffectInfo &e, const std::vector<StripParam> &st
         for (const StripParam &p : stored)
         {
             if (p.effect == e.id && p.key == d.key)
+            // cppcheck-suppress useStlAlgorithm
             {
                 v = p.value < d.min ? d.min : (p.value > d.max ? d.max : p.value);
                 break;

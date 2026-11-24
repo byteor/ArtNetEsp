@@ -124,6 +124,7 @@ inline ColorOrder colorOrderFromWire(const char *s)
     const ColorOrder all[] = {ColorOrder::RGB, ColorOrder::RBG, ColorOrder::GRB,
                               ColorOrder::GBR, ColorOrder::BRG, ColorOrder::BGR};
     for (ColorOrder o : all)
+        // cppcheck-suppress useStlAlgorithm
         if (std::strcmp(s, toWireString(o)) == 0)
             return o;
     return ColorOrder::GRB;
