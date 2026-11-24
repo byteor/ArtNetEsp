@@ -30,24 +30,30 @@ public:
         if (v == _value)
             return;
         _value = v;
-        start(findEffectByDmxValue(v));
+        const EffectInfo *info = findEffectByDmxValue(v);
+        if (info)
+        {
+            _lastSelected = v;
+            _hasHistory = true;
+        }
+        start(info);
     }
 
     uint8_t value() const { return _value; }
 
-    // On -> off (remembers the running effect); off -> resume it, or the
-    // lowest-dmxValue registered effect if none has ever run.
+    // On -> off (keeps the last selected value); off -> resume the last
+    // selected effect, or the lowest-dmxValue registered effect if none was ever selected.
     void flip()
     {
         if (isOn())
         {
-            _lastRunning = _active->dmxValue;
-            _hasHistory = true;
             start(nullptr);
             _value = 0;
             return;
         }
-        const EffectInfo *next = _hasHistory ? findEffectByDmxValue(_lastRunning) : lowestEffect();
+        const EffectInfo *next = _hasHistory ? findEffectByDmxValue(_lastSelected) : lowestEffect();
+        if (!next)
+            return;
         start(next);
         _value = next->dmxValue;
     }
@@ -97,7 +103,7 @@ private:
     std::unique_ptr<Effect> _effect;
     const EffectInfo *_active = nullptr;
     uint8_t _value = 0;
-    uint8_t _lastRunning = 0;
+    uint8_t _lastSelected = 0;
     bool _hasHistory = false;
 };
 

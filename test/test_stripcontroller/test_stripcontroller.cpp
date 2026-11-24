@@ -104,6 +104,27 @@ void test_flip_off_and_resume(void)
     TEST_ASSERT_EQUAL_UINT8(1, c.value());
 }
 
+void test_flip_resumes_last_dmx_selected_after_blank(void)
+{
+    StripController a(10, {}, 1);
+    a.setValue(2);
+    a.setValue(0);
+    a.flip();
+    TEST_ASSERT_TRUE(a.isOn());
+    TEST_ASSERT_EQUAL_STRING("spark", a.active()->id);
+    TEST_ASSERT_EQUAL_UINT8(2, a.value());
+
+    StripController b(10, {}, 1);
+    b.setValue(1);
+    b.flip();
+    b.setValue(3);
+    b.setValue(0);
+    b.flip();
+    TEST_ASSERT_TRUE(b.isOn());
+    TEST_ASSERT_EQUAL_STRING("wonder", b.active()->id);
+    TEST_ASSERT_EQUAL_UINT8(3, b.value());
+}
+
 void test_flip_with_no_history_picks_lowest(void)
 {
     StripController c(10, {}, 1);
@@ -131,6 +152,7 @@ int main(int, char **)
     RUN_TEST(test_switch_restarts_effect);
     RUN_TEST(test_rapid_value_changes_end_on_last);
     RUN_TEST(test_flip_off_and_resume);
+    RUN_TEST(test_flip_resumes_last_dmx_selected_after_blank);
     RUN_TEST(test_flip_with_no_history_picks_lowest);
     RUN_TEST(test_length_clamped);
     return UNITY_END();
