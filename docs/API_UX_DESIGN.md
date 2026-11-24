@@ -243,6 +243,9 @@ Populated fresh per request. Nested under `info` in `GET /config`; the **body** 
 | `free_heap` | int | Free heap bytes. |
 | `dmx_dropped_writes` | int | DMX-port writes dropped on lock timeout since boot. **Optional** — absent on builds without a DMX port (sonoff) and on firmware < 2026.2 w/ contract < 2.0.0. |
 | `ota` | bool | Whether OTA `/update` is compiled in. UI hides the OTA link when `false`. |
+| `strip_effects` | array | **Optional** (absent on builds without strip support, e.g. sonoff). Effect catalogue in registry order: `{value, id, name, params:[{key,label,min,max,default}]}`. `value` is the DMX effect-select value; `id` is the key used in `dmx[].effects`. The web UI renders effect settings from this. |
+| `strip_pins` | int[] | **Optional.** Allowed STRIP GPIOs where restricted (ESP8266: `[3,2,1]`). Omitted on the ESP32 family (any valid GPIO). |
+| `max_strips` | int | **Optional.** Max STRIP devices on this chip (ESP8266 1). Present with `strip_effects`. |
 
 ## 7. UI / UX specification (configuration SPA)
 
@@ -315,6 +318,21 @@ identical UX with any framework.
   | Strobe pulse (≥0) | `pulse` | DIMMER |
   | Strobe multiplier (≥1) | `multiplier` | DIMMER |
   | "Blackout on DMX signal loss" (checkbox) | `blackout` | all except DISABLED |
+  | LED count (number 1–300, default 60) | `length` | STRIP |
+  | Colour order (select RGB/RBG/GRB/GBR/BRG/BGR, default GRB) | `colorOrder` | STRIP |
+  | Effect settings (collapsible group) | `effects` | STRIP |
+
+  **STRIP rules.** `STRIP` appears in the Type select only when
+  `info.strip_effects` is present. The GPIO pin is a `<select>` of
+  `info.strip_pins` when present (switching a card to STRIP sets the pin to
+  `strip_pins[0]` if the current pin is not allowed), otherwise a number input.
+  The `STRIP` type option is disabled on other cards once `info.max_strips`
+  STRIP devices exist; a warning is shown if the list already exceeds it.
+  The **Effect settings** group has one sub-section per `strip_effects` entry,
+  headed *"<name> — DMX value <value>"*, with one number input per param
+  (`min`/`max` from the descriptor, placeholder = `default`). On edit, only
+  values that differ from the default are kept in `effects`; empty effect
+  objects are dropped (and `effects` is omitted when empty).
 
 **System** → three groups:
 
@@ -383,6 +401,8 @@ identical UX with any framework.
 - New optional `dmx[]` keys `length`, `colorOrder`, `effects` (§6.3); old configs
   parse with defaults (`60`, `GRB`, none). Server-side STRIP pin/count validation
   downgrades offending entries to `DISABLED`.
+- New optional `info` keys `strip_effects`, `strip_pins`, `max_strips` (§6.5);
+  SPA STRIP device card with discovered effect settings (§7.3).
 
 ### 2.0.0 — 2026-07-16 — `Breaking`
 

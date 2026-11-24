@@ -7,6 +7,11 @@
 #include "boards/board.h"
 #include "boards/features.h"
 #include "hw/logger.h"
+#if FEATURE_STRIP
+#include "core/strip/effectRegistry.h"
+#include "core/strip/stripPins.h"
+#include "platform/stripChip.h"
+#endif
 #if FEATURE_DMX_PORT
 #include "dmx/dmx.h"
 #endif
@@ -94,6 +99,40 @@ void fillInfo(JsonObject info)
     // Additive (contract 2.0.0): DmxPort writes dropped on mutex timeout -
     // makes Gotcha #5's silent-drop behavior observable.
     info["dmx_dropped_writes"] = DmxPort::instance().getDroppedWrites();
+#endif
+#if FEATURE_STRIP
+    // Additive (contract 2.1.0): LED-strip discovery so the web UI can render
+    // effect settings from what the firmware actually supports.
+    {
+        JsonArray fx = info["strip_effects"].to<JsonArray>();
+        const core::strip::EffectInfo *list = core::strip::effects();
+        for (size_t i = 0; i < core::strip::effectCount(); i++)
+        {
+            JsonObject e = fx.add<JsonObject>();
+            e["value"] = list[i].dmxValue;
+            e["id"] = list[i].id;
+            e["name"] = list[i].name;
+            JsonArray params = e["params"].to<JsonArray>();
+            for (uint8_t j = 0; j < list[i].paramCount; j++)
+            {
+                JsonObject p = params.add<JsonObject>();
+                p["key"] = list[i].params[j].key;
+                p["label"] = list[i].params[j].label;
+                p["min"] = list[i].params[j].min;
+                p["max"] = list[i].params[j].max;
+                p["default"] = list[i].params[j].def;
+            }
+        }
+        size_t pinCount = 0;
+        const uint8_t *pins = core::strip::allowedStripPins(currentStripChip(), pinCount);
+        if (pins && pinCount)
+        {
+            JsonArray sp = info["strip_pins"].to<JsonArray>();
+            for (size_t i = 0; i < pinCount; i++)
+                sp.add(pins[i]);
+        }
+        info["max_strips"] = core::strip::maxStrips(currentStripChip());
+    }
 #endif
     // Whether ElegantOTA's /update endpoint is compiled in (stripped on the
     // sonoff envs via DISABLE_OTA, from boards/board.h). Lets the web UI hide

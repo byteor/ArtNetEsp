@@ -20,6 +20,9 @@ export function DevicesSection({ draft, patch, save, busy, dirty }: SectionProps
   const update = (i: number, d: DeviceConfig) =>
     setDevices(devices.map((x, j) => (j === i ? d : x)));
   const remove = (i: number) => setDevices(devices.filter((_, j) => j !== i));
+  const maxStrips = draft.info?.max_strips;
+  const stripCount = devices.filter((d) => d.type === "STRIP").length;
+  const stripOver = maxStrips !== undefined && stripCount > maxStrips;
   const add = () => setDevices([...devices, { ...DEFAULT_DEVICE }]);
 
   return (
@@ -31,8 +34,15 @@ export function DevicesSection({ draft, patch, save, busy, dirty }: SectionProps
 
       {devices.length === 0 && (
         <div class="warn">
-          At least one device is required — the API can't store an empty list. Add a
-          device, or set one to <b>DISABLED</b> instead of removing it.
+          At least one device is required — the API can't store an empty list. Add a device, or set
+          one to <b>DISABLED</b> instead of removing it.
+        </div>
+      )}
+
+      {stripOver && (
+        <div class="warn">
+          This board supports at most {maxStrips} STRIP device
+          {maxStrips === 1 ? "" : "s"}; extra strips will be disabled by the firmware.
         </div>
       )}
 
@@ -43,16 +53,13 @@ export function DevicesSection({ draft, patch, save, busy, dirty }: SectionProps
           device={d}
           onChange={(nd) => update(i, nd)}
           onRemove={() => remove(i)}
+          info={draft.info}
+          stripLimitHit={maxStrips !== undefined && stripCount >= maxStrips}
         />
       ))}
 
       <div class="actions" style="margin:6px 0 16px">
-        <button
-          class="btn ghost sm"
-          type="button"
-          disabled={devices.length >= max}
-          onClick={add}
-        >
+        <button class="btn ghost sm" type="button" disabled={devices.length >= max} onClick={add}>
           + Add device
         </button>
       </div>
