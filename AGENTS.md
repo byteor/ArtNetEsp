@@ -1,6 +1,6 @@
 # AGENTS.md
 
-ArtNetEsp is an ESP8266/ESP32 Arduino firmware project (built with PlatformIO) that turns a cheap dev board into an Art-Net node — receiving DMX-over-WiFi from a lighting console (typically [QLC+](https://www.qlcplus.org/)) and driving relays, PWM dimmers, servos, or a real DMX512 line via an RS485 "repeater". It was built for community theater: cheap, wireless, no commercial lighting console required. Current version: 2026.2.x (auto-bumped every build — Gotcha #1).
+ArtNetEsp is an ESP8266/ESP32 Arduino firmware project (built with PlatformIO) that turns a cheap dev board into an Art-Net node — receiving DMX-over-WiFi from a lighting console (typically [QLC+](https://www.qlcplus.org/)) and driving relays, PWM dimmers, servos, addressable LED strips, or a real DMX512 line via an RS485 "repeater". It was built for community theater: cheap, wireless, no commercial lighting console required. Current version: 2026.2.x (auto-bumped every build — Gotcha #1).
 
 The `big-refactor` branch (see `docs/REFACTORING_PLAN.md`) restructured most of `src/` without changing any externally-visible behavior (REST schema, FS paths, board pin assignments) — `src/app/`, `src/core/`, `src/net/`, and `src/platform/` are all new since that refactor, and `main.cpp` is now a 14-line shell. The sections below describe the post-refactor layout.
 
@@ -63,7 +63,7 @@ DEVICE=http://<host>.local npm run dev     # live dev w/ HMR, REST proxied to a 
 
 9. **`.vscode/` and `.pio/` are gitignored but exist locally** with PlatformIO-generated content (build cache, IDE IntelliSense config). Don't be alarmed they're "untracked", and don't try to add or clean them up.
 
-10. **Default DMX-silence blackout**: `Device::handle()` (`device.h`) calls `set(channel, 0)` if no `frame()` has arrived in `DMX_SILENCE_TIMEOUT` (5000ms). This is shared by all four device types. README's TODO lists "make blackout on DMX timeout optional" — if you implement that, it's a base-class change affecting everything.
+10. **Default DMX-silence blackout**: `Device::handle()` (`device.h`) calls `set(channel, 0)` if no `frame()` has arrived in `DMX_SILENCE_TIMEOUT` (5000ms). This is shared by all five device types. README's TODO lists "make blackout on DMX timeout optional" — if you implement that, it's a base-class change affecting everything.
 
 11. **Multi-device configs are lightly tested.** README itself says running multiple DMX devices "wasn't properly tested other than 3 DIMMER channels on ESP8266". Be extra careful with assumptions about concurrent device behavior, especially an ESP32 repeater (core-1 task) running alongside other device types.
 
@@ -97,6 +97,13 @@ src/
 │   └── configCodec.h # inline ArduinoJson <-> configModel.h conversions (dmxChannelToJson/FromJson,
 │                      #   hardwareToJson/FromJson) - header-only (Phase 5
 │                      #   binding rule: [env:native] doesn't compile src/*.cpp, so no configCodec.cpp)
+├── core/strip/       # STRIP effect plugins - platform-free (natively tested, see test_strip*)
+│   ├── color.h       # Rgb, blend/dim/grey helpers, color-order permutation, FRAME_INTERVAL_MS (54)
+│   ├── effect.h      # Effect interface (render into Rgb frame), ParamDesc, EffectInfo, resolveParams
+│   ├── effectRegistry.h  # kEffects[] - the ONLY file touched to register an effect; DMX values permanent
+│   ├── fireEffect.h / sparkEffect.h / wonderEffect.h  # the three ported effects (DMX 1 / 2 / 3)
+│   ├── stripController.h # DMX value -> active effect selection, restart-on-change, flip/resume
+│   └── stripPins.h   # StripChip, allowed pins per chip, max strips, validateStrips()
 ├── net/
 │   ├── artnetService.h/.cpp  # ArtnetService - Art-Net UDP receive; single-path slice dispatch
 │   │                  #   to device->onDmx(universe, slice) - see §5
@@ -109,10 +116,11 @@ src/
 │   │                  #   started in App::setup() after WiFi connects (ESP8266 needs mdnsLoop())
 │   ├── netbios.h     # platform::netbiosBegin - NetBIOS name responder (ESP8266NetBIOS/ESP32
 │   │                  #   NetBIOS, bundled); router-independent LAN name (mainly Windows)
-│   └── servo.h       # <Servo.h> include wrapper (only relevant under FEATURE_SERVO)
+│   ├── servo.h       # <Servo.h> include wrapper (only relevant under FEATURE_SERVO)
+│   └── stripChip.h   # NeoPixelBus output wrapper selected by chip/pin (only under FEATURE_STRIP)
 ├── boards/
 │   ├── board.h       # Dispatches on -D BOARD_<NAME> to the matching per-board header - see Gotcha #3
-│   ├── features.h    # Derives FEATURE_DMX_PORT/FEATURE_SERVO/FEATURE_DIMMER/FEATURE_OLED - Gotcha #4
+│   ├── features.h    # Derives FEATURE_DMX_PORT/FEATURE_SERVO/FEATURE_DIMMER/FEATURE_OLED/FEATURE_STRIP - Gotcha #4
 │   └── <env>.h       # One self-contained header per environment: pins, LED, button, OLED geometry
 ├── hw/
 │   ├── logger.h      # LOG() macro = Serial.println
@@ -126,7 +134,9 @@ src/
 │   ├── dimmer.h/cpp  # PwmDimmer - thin shell over core::DimmerLogic; 2 DMX channels
 │   │                  #   (level, strobe speed); #if FEATURE_DIMMER self-guarded
 │   ├── dmxServo.h    # DmxServo - DMX 0-255 -> servo microseconds (header-only)
-│   └── repeater.h    # DmxRepeater - Art-Net -> DMX512 gateway via DmxPort, 512ch (header-only)
+│   ├── repeater.h    # DmxRepeater - Art-Net -> DMX512 gateway via DmxPort, 512ch (header-only)
+│   ├── strip.h/cpp   # LedStrip : Device - owns the active effect, frame timer, DMX -> effect (FEATURE_STRIP)
+│   └── stripOutput.h/cpp  # NeoPixelBus output: color-order translation + runtime pin/method wrapper
 └── dmx/
     ├── dmx.h         # DmxPort declaration; entire src/dmx/ tree is #if FEATURE_DMX_PORT
     ├── dmx32.cpp     # ESP32: core-1 FreeRTOS sender task (esp_dmx, mutex double-buffer)
@@ -134,8 +144,13 @@ src/
 
 test/
 ├── test_sanity/      # [env:native] smoke test
+├── test_configcodec/ # native tests for src/core/configCodec.h
 ├── test_dmxtypes/    # native tests for src/core/dmxTypes.h
-└── test_dimmerlogic/ # native tests for src/core/dimmerLogic.h
+├── test_dimmerlogic/ # native tests for src/core/dimmerLogic.h
+├── test_stripcore/   # native tests for src/core/strip/color.h helpers
+├── test_stripeffects/ # golden test (fire=1, spark=2, wonder=3, unique ids) + per-effect frame snapshots
+├── test_stripcontroller/ # DMX value -> effect selection, restart/flip semantics
+└── test_strippins/   # stripPins.h rules: per-chip pins, max strips, validateStrips()
 
 web/                     # web-UI SOURCE (Vite + Preact + TS) - Gotcha #13. `npm run build`
 ├── src/                 #   emits the minified bundle into data/www/ (committed)
@@ -143,7 +158,8 @@ web/                     # web-UI SOURCE (Vite + Preact + TS) - Gotcha #13. `npm
 │   ├── api.ts           # typed REST wrappers (getConfig/saveSection/reboot/resetWifi)
 │   ├── types.ts         # TS mirror of the config schema
 │   └── components/      # Header, GeneralSection, DevicesSection, WifiSection,
-│                        #   AdvancedSection, Actions, ConfirmModal, Toast, Tabs
+│                        #   AdvancedSection, Actions, ConfirmModal, Toast, Tabs,
+│                        #   StripEffects (effect settings rendered from info.strip_effects)
 ├── public/              # portal.html + style.css (shared design; copied then minified)
 ├── scripts/build-static.mjs  # minifies portal.html (placeholders kept) + style.css
 └── vite.config.ts       # outDir ../data/www, single app.js, REST proxy for `npm run dev`
@@ -185,7 +201,7 @@ platformio.ini        # 12 firmware environments + [env:native] - see table belo
 |---|---|
 | `BOARD_<NAME>` (e.g. `BOARD_D1_MINI_OLED`) | Selects the per-board header in `src/boards/` — see Gotcha #3 |
 | `ESP8266` / `ESP32` | Platform — set automatically by PlatformIO based on `platform =` |
-| `FEATURE_DMX_PORT` / `FEATURE_SERVO` / `FEATURE_DIMMER` / `FEATURE_OLED` | Always-defined 0/1 flags from `src/boards/features.h`, derived from `BOARD_<NAME>` — gate the DMX port, servo, dimmer, and OLED modules — see Gotcha #4 |
+| `FEATURE_DMX_PORT` / `FEATURE_SERVO` / `FEATURE_DIMMER` / `FEATURE_OLED` / `FEATURE_STRIP` | Always-defined 0/1 flags from `src/boards/features.h`, derived from `BOARD_<NAME>` — gate the DMX port, servo, dimmer, OLED and LED-strip modules — see Gotcha #4 |
 | `DISABLE_OTA` | Strips ElegantOTA from the build |
 | `ELEGANTOTA_USE_ASYNC_WEBSERVER=1` | Set on most envs so ElegantOTA uses AsyncWebServer mode |
 
@@ -252,7 +268,7 @@ void setBlackout(bool enabled);       // sets blackoutOnSilence
 
 The default `tick()` blacks out the device (`set(channel, 0)`) if `frame()` hasn't been called in `DMX_SILENCE_TIMEOUT` (5000ms) — unless `manualOverride` is set (by `flip()`, until the next real `frame()`) or `blackoutOnSilence` is `false` (set via `setBlackout()`, wired from the per-device `"blackout"` config flag, default `true`) — see Gotcha #10. The default `onDmx()` does a relative change-detect loop: for `i in [0, min(len, channelCount()))`, channel `firstChannel() + i` gets `set()` if `data[i] != get()`.
 
-**The four concrete types:**
+**The five concrete types:**
 
 | Type (config) | Class | File | What it does |
 |---|---|---|---|
@@ -260,15 +276,23 @@ The default `tick()` blacks out the device (`set(channel, 0)`) if `frame()` hasn
 | `DIMMER` | `PwmDimmer` | `device/dimmer.h`/`.cpp` | Two DMX channels (`channel`, `channel+1`): PWM dimming on a pin via `core::DimmerLogic`, plus strobe-speed control on the second channel |
 | `SERVO` | `DmxServo` | `device/dmxServo.h` | Maps DMX 0–255 to servo pulse width (500–2500µs) via `getAngleValue()` |
 | `REPEATER` | `DmxRepeater` | `device/repeater.h` | Overrides `onDmx` directly: bulk-writes the full 512-byte Art-Net frame to a physical DMX512 line via `DmxPort::writeFrame`. Universe is currently ignored (README TODO) |
+| `STRIP` | `LedStrip` | `device/strip.h`/`.cpp` | One channel selects an effect from `core::strip` (`0` = off, unassigned = off); `length`/`colorOrder`/`pin`/`effects` config. Frame timer ~54 ms via `tick()`. `#if FEATURE_STRIP` gated. Details: `docs/STRIP_EFFECTS.md` |
 
-`"BINARY"`/`"RELAY"` (alias) → `Relay`, `"DIMMER"` → `Dimmer`, `"SERVO"` → `Servo`, `"REPEATER"` → `Repeater` — `core::fromWireString`/`toWireString` (`src/core/dmxTypes.h`) own this mapping; `Relay` always serializes back out as `"BINARY"` (compat contract).
+`"BINARY"`/`"RELAY"` (alias) → `Relay`, `"DIMMER"` → `Dimmer`, `"SERVO"` → `Servo`, `"REPEATER"` → `Repeater`, `"STRIP"` → `LedStrip` — `core::fromWireString`/`toWireString` (`src/core/dmxTypes.h`) own this mapping; `Relay` always serializes back out as `"BINARY"` (compat contract).
 
-**Adding a new device type** (README's TODO lists "NeoPixel strip" and "single-channel Dimmer" as open items — this is a likely future task):
+**Adding a new device type** (README's TODO lists "single-channel Dimmer" as an open item — this is a likely future task):
 1. Add an enum value to `core::DmxType` in `src/core/dmxTypes.h`, plus its `toWireString`/`fromWireString` mapping (and a native test in `test/test_dmxtypes/`)
 2. Implement a class extending `Device` (header-only or `.h`/`.cpp`, following the existing patterns)
 3. Add a `case` to the `switch (cfg.type)` in `app::makeDevice` (`src/app/deviceFactory.cpp`), returning `std::make_unique<YourDevice>(...)`
 4. If it needs Servo/SPI/Wire/extra flash, wrap that `case` (and the corresponding `#include`) in the matching `#if FEATURE_*` (Gotcha #4)
 5. Surface it in the config web UI: add the wire string to the `DmxType` union in `web/src/types.ts` and to the `TYPES` array (and any type-specific fields) in `web/src/components/DeviceCard.tsx`, then `npm run build` + commit `data/www/` (Gotcha #13)
+
+**Adding a new strip effect** (plugin; no device, factory or web UI edits needed — the SPA renders settings from `info.strip_effects`):
+1. Add a header in `src/core/strip/` with the effect class and a `ParamDesc` table (copy `fireEffect.h`). Keep it platform-free: no Arduino, no `millis()`; take the RNG injected.
+2. Pick the **next free DMX value** (after the highest in `effectRegistry.h`). DMX values and ids are a permanent wire contract (`docs/API_UX_DESIGN.md` §6.5) — never renumber or reuse.
+3. Add one line to `kEffects` in `src/core/strip/effectRegistry.h`, in ascending `dmxValue` order.
+4. Extend the golden test in `test/test_stripeffects` to pin the new `value`/`id` and add a frame snapshot for it.
+5. Update `docs/STRIP_EFFECTS.md` (DMX value table, effect section, parameters) and the contract doc's `strip_effects` example if it lists values.
 
 ## 7. Configuration System
 

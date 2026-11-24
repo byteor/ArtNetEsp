@@ -30,6 +30,7 @@ A companion cross-platform mobile application - [ArtNetEsp Toolbox](https://gith
     - [RELAY](#relay)
     - [SERVO](#servo)
     - [REPEATER](#repeater)
+    - [STRIP](#strip)
 - [Controls](#controls)
     - [Indicator LED](#indicator-led)
     - [Button](#button)
@@ -163,6 +164,26 @@ _Universe is ignored for now_
 	"dmx": [
 		{
 			"type": "REPEATER"
+		}
+	]
+```
+
+### STRIP
+
+Drives an addressable LED strip (WS2812 / WS2812B / SK6812-RGB class) with built-in effects: Fire, Spark and Wonder. The strip uses one DMX channel; the value on that channel selects the effect (`0` = off). Each effect has its own settings in the web UI.
+
+Config keys: `length` (LEDs, 1-300, default 60), `colorOrder` (default `GRB`), `pin`, `effects` (per-effect overrides). Max strips: ESP8266 1, ESP32 8, ESP32-S2/S3 4.
+
+See **[docs/STRIP_EFFECTS.md](docs/STRIP_EFFECTS.md)** for the DMX value table, every effect's settings, wiring and pin rules, and the migration note for older Wonder cues.
+
+```json
+	"dmx": [
+		{
+			"channel": 10,
+			"type": "STRIP",
+			"pin": 3,
+			"length": 60,
+			"colorOrder": "GRB"
 		}
 	]
 ```
@@ -452,7 +473,7 @@ Know what that implies before putting a node on a shared network:
 - [ ] Document all known implementations
 - [x] DMX: support multiple universes (one per physical device)
 - [ ] DMX: single-channel Dimmer (new type)
-- [ ] DMX: NeoPixel strip (new type)
+- [x] DMX: NeoPixel strip (new type)
 - [x] Strobe: Flip
 - [x] Strobe: Fix Stroboscope (or remove stroboscope at all)
 - [x] ArtNet: BUG: Repeater skips broadcasts
