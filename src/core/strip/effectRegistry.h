@@ -6,6 +6,7 @@
 #include "effect.h"
 #include "fireEffect.h"
 #include "sparkEffect.h"
+#include "wonderEffect.h"
 
 namespace core
 {
@@ -17,6 +18,7 @@ namespace strip
 inline const EffectInfo kEffects[] = {
     {1, "fire", "Fire", kFireParams, kFireParamCount, createFire},
     {2, "spark", "Spark", kSparkParams, STRIP_PARAM_COUNT(kSparkParams), createSpark},
+    {3, "wonder", "Wonder", kWonderParams, kWonderParamCount, createWonder},
 };
 
 inline const EffectInfo *effects() { return kEffects; }

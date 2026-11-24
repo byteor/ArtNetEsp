@@ -3,6 +3,7 @@
 #include <vector>
 
 #include "core/strip/effectRegistry.h"
+#include "core/strip/wonderEffect.h"
 
 using namespace core::strip;
 
@@ -16,6 +17,8 @@ void test_registry_dmx_values_are_permanent(void)
     TEST_ASSERT_EQUAL_STRING("fire", findEffectByDmxValue(1)->id);
     TEST_ASSERT_NOT_NULL(findEffectByDmxValue(2));
     TEST_ASSERT_EQUAL_STRING("spark", findEffectByDmxValue(2)->id);
+    TEST_ASSERT_NOT_NULL(findEffectByDmxValue(3));
+    TEST_ASSERT_EQUAL_STRING("wonder", findEffectByDmxValue(3)->id);
     TEST_ASSERT_NULL(findEffectByDmxValue(0));
     TEST_ASSERT_NULL(findEffectByDmxValue(4));
     TEST_ASSERT_NOT_NULL(findEffectById("spark"));
@@ -154,6 +157,79 @@ void test_fire_extreme_lengths(void)
     }
 }
 
+static std::unique_ptr<WonderEffect> makeWonder(uint16_t len, std::vector<StripParam> stored)
+{
+    const EffectInfo *w = findEffectById("wonder");
+    TEST_ASSERT_NOT_NULL(w);
+    int32_t p[MAX_EFFECT_PARAMS];
+    resolveParams(*w, stored, p);
+    return std::unique_ptr<WonderEffect>(new WonderEffect(len, p));
+}
+
+void test_wonder_starts_at_step_zero(void)
+{
+    auto e = makeWonder(60, {});
+    TEST_ASSERT_EQUAL_INT(0, e->currentStep());
+}
+
+void test_wonder_advances_every_20_frames(void)
+{
+    std::vector<Rgb> f(60);
+    Rng rng(1);
+    auto e = makeWonder(60, {});
+    for (int i = 0; i < 20; i++)
+        e->render(f.data(), 60, rng);
+    TEST_ASSERT_EQUAL_INT(1, e->currentStep());
+    for (int i = 20; i < 200; i++)
+        e->render(f.data(), 60, rng);
+    TEST_ASSERT_EQUAL_INT(10, e->currentStep());
+}
+
+void test_wonder_holds_last_step(void)
+{
+    std::vector<Rgb> f(60);
+    Rng rng(1);
+    auto e = makeWonder(60, {{"wonder", "sparking", 0}});
+    for (int i = 0; i < 2000; i++)
+        e->render(f.data(), 60, rng);
+    TEST_ASSERT_EQUAL_INT(10, e->currentStep());
+    const Rgb expect = dim(WHITE, 7);
+    for (const Rgb &px : f)
+        TEST_ASSERT_TRUE(px == expect);
+}
+
+void test_wonder_fades_in_green(void)
+{
+    std::vector<Rgb> f(60);
+    Rng rng(1);
+    auto e = makeWonder(60, {{"wonder", "chases", 1}});
+    int g41 = -1, g60 = -1;
+    for (int n = 1; n <= 60; n++)
+    {
+        e->render(f.data(), 60, rng);
+        if (n == 41 || n == 60)
+        {
+            int mx = 0;
+            for (const Rgb &px : f)
+                mx = px.g > mx ? px.g : mx; // with one chase, its colour (red) has g == 0
+            (n == 41 ? g41 : g60) = mx;
+        }
+    }
+    TEST_ASSERT_TRUE(g60 > g41);
+}
+
+void test_wonder_extreme_lengths(void)
+{
+    for (uint16_t len : {uint16_t(1), uint16_t(300)})
+    {
+        std::vector<Rgb> f(len);
+        Rng rng(3);
+        auto e = makeWonder(len, {{"wonder", "sparking", 255}});
+        for (int i = 0; i < 500; i++)
+            e->render(f.data(), len, rng);
+    }
+}
+
 int main(int, char **)
 {
     UNITY_BEGIN();
@@ -166,5 +242,10 @@ int main(int, char **)
     RUN_TEST(test_fire_flames_vary_heat);
     RUN_TEST(test_fire_min_width_above_max_width);
     RUN_TEST(test_fire_extreme_lengths);
+    RUN_TEST(test_wonder_starts_at_step_zero);
+    RUN_TEST(test_wonder_advances_every_20_frames);
+    RUN_TEST(test_wonder_holds_last_step);
+    RUN_TEST(test_wonder_fades_in_green);
+    RUN_TEST(test_wonder_extreme_lengths);
     return UNITY_END();
 }
