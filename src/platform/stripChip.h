@@ -1,5 +1,6 @@
 #pragma once
 // Maps the build target to the core::strip::StripChip used by strip pin validation.
+#include <Arduino.h> // exposes CONFIG_IDF_TARGET_* regardless of include order
 #include "core/strip/stripPins.h"
 
 inline core::strip::StripChip currentStripChip()

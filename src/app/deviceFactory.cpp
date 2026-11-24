@@ -11,6 +11,9 @@
 #if FEATURE_DMX_PORT
 #include "device/repeater.h"
 #endif
+#if FEATURE_STRIP
+#include "device/strip.h"
+#endif
 
 namespace app
 {
@@ -35,6 +38,11 @@ std::unique_ptr<Device> makeDevice(const art::DeviceConfig &cfg, uint8_t univers
 #if FEATURE_DMX_PORT
     case art::DmxType::Repeater:
         return std::make_unique<DmxRepeater>(universe);
+#endif
+
+#if FEATURE_STRIP
+    case art::DmxType::Strip:
+        return std::make_unique<LedStrip>(universe, cfg);
 #endif
 
     default:
