@@ -98,14 +98,14 @@ On ESP8266 only three pins can drive a strip reliably. Any other pin is rejected
 |---|---|
 | `3` (RX, **default**) | Uses DMA. Disables serial receive (RX), so you cannot send serial commands while a strip runs on it. |
 | `2` (TX1) | Cannot be used if a REPEATER device is configured (the DMX output uses it). On `d1_mini`, `nodemcuv2` and `heltec_wifi_kit_8` GPIO2 is the status LED: move the status LED to another pin in the config (`hw.ledPin`) first. |
-| `1` (TX) | Takes over the serial log output. Serial logging stops working. |
+| `1` (TX) | Shares UART0 TX with the serial log. The firmware keeps writing log output to Serial, so log text can corrupt the pixel data or make the strip glitch. Use only if you can live without logging. |
 
 Rules that apply to every chip:
 
 - The strip pin cannot equal the status LED pin, the button pin, or another device's pin.
 - A strip that breaks a rule is **turned off** (not run) when the config is loaded. Check the device list in the web UI after changing pins.
 - Max strips: **ESP8266 1**, **ESP32 8**, **ESP32-S2 / S3 4**.
-- Any valid GPIO works on the ESP32 family.
+- ESP32 family: only output-capable pins that are not tied to flash/PSRAM are accepted. Classic ESP32: 0-5, 12-19, 21-23, 25-27, 32-33. ESP32-S2: 0-21, 33-45. ESP32-S3: 0-21, 38-48. Other pins (input-only, flash/PSRAM, nonexistent) are rejected.
 
 ### ESP32-S3 DevKitC-1
 

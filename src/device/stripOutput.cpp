@@ -3,6 +3,9 @@
 #if FEATURE_STRIP
 
 #include <NeoPixelBus.h>
+#if !defined(ESP8266)
+#include <driver/gpio.h>
+#endif
 #include "platform/stripChip.h"
 
 namespace
@@ -46,6 +49,9 @@ std::unique_ptr<StripOutput> makeStripOutput(uint8_t pin, uint16_t length)
         return nullptr;
     }
 #else
+    // Defense in depth: NeoPixelBus aborts (ESP_ERROR_CHECK) on a pin that cannot drive output.
+    if (!GPIO_IS_VALID_OUTPUT_GPIO(pin))
+        return nullptr;
     // Strips are created once at boot, so a file-static counter hands out RMT channels.
     static uint8_t nextChannel = 0;
     if (nextChannel >= core::strip::maxStrips(currentStripChip()))

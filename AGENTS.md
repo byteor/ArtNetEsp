@@ -117,7 +117,7 @@ src/
 │   ├── netbios.h     # platform::netbiosBegin - NetBIOS name responder (ESP8266NetBIOS/ESP32
 │   │                  #   NetBIOS, bundled); router-independent LAN name (mainly Windows)
 │   ├── servo.h       # <Servo.h> include wrapper (only relevant under FEATURE_SERVO)
-│   └── stripChip.h   # NeoPixelBus output wrapper selected by chip/pin (only under FEATURE_STRIP)
+│   └── stripChip.h   # Maps the build target to core::strip::StripChip (only under FEATURE_STRIP); device/stripOutput.{h,cpp} is the NeoPixelBus wrapper
 ├── boards/
 │   ├── board.h       # Dispatches on -D BOARD_<NAME> to the matching per-board header - see Gotcha #3
 │   ├── features.h    # Derives FEATURE_DMX_PORT/FEATURE_SERVO/FEATURE_DIMMER/FEATURE_OLED/FEATURE_STRIP - Gotcha #4

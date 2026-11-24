@@ -54,6 +54,7 @@ export function DevicesSection({ draft, patch, save, busy, dirty }: SectionProps
           onChange={(nd) => update(i, nd)}
           onRemove={() => remove(i)}
           info={draft.info}
+          reservedPins={[draft.hw.ledPin, draft.hw.buttonPin]}
           stripLimitHit={maxStrips !== undefined && stripCount >= maxStrips}
         />
       ))}

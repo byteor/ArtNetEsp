@@ -59,6 +59,25 @@ void test_esp32_any_valid_gpio_and_limits(void)
     TEST_ASSERT_EQUAL(0, n);
 }
 
+void test_esp32_output_capable_pins(void)
+{
+    using core::strip::isAllowedStripPin;
+    for (uint8_t p : {4, 5, 16, 17, 18, 19, 21, 22, 23, 25, 26, 27, 32, 33})
+        TEST_ASSERT_TRUE(isAllowedStripPin(p, StripChip::Esp32));
+    for (uint8_t p : {6, 7, 8, 9, 10, 11, 20, 24, 34, 35, 36, 39, 40, 48})
+        TEST_ASSERT_FALSE(isAllowedStripPin(p, StripChip::Esp32));
+    // S2
+    for (uint8_t p : {1, 18, 21, 33, 45})
+        TEST_ASSERT_TRUE(isAllowedStripPin(p, StripChip::Esp32S2));
+    for (uint8_t p : {22, 25, 26, 30, 32, 46})
+        TEST_ASSERT_FALSE(isAllowedStripPin(p, StripChip::Esp32S2));
+    // S3
+    for (uint8_t p : {1, 21, 38, 47, 48})
+        TEST_ASSERT_TRUE(isAllowedStripPin(p, StripChip::Esp32S3));
+    for (uint8_t p : {22, 26, 32, 33, 37})
+        TEST_ASSERT_FALSE(isAllowedStripPin(p, StripChip::Esp32S3));
+}
+
 void test_validate_strips_second_esp8266_strip_rejected(void)
 {
     std::vector<DeviceConfig> d = {dev(DmxType::Strip, 3), dev(DmxType::Strip, 2)};
@@ -125,6 +144,7 @@ int main(int argc, char **argv)
     UNITY_BEGIN();
     RUN_TEST(test_esp8266_allowed_pins);
     RUN_TEST(test_esp32_any_valid_gpio_and_limits);
+    RUN_TEST(test_esp32_output_capable_pins);
     RUN_TEST(test_validate_strips_second_esp8266_strip_rejected);
     RUN_TEST(test_validate_strips_pin_equals_led_pin_rejected);
     RUN_TEST(test_validate_strips_pin_equals_button_pin_rejected);

@@ -13,7 +13,7 @@ export function StripEffects({ effects, value, onChange }: Props) {
     const next: Record<string, Record<string, number>> = {};
     for (const [k, v] of Object.entries(value ?? {})) next[k] = { ...v };
     const cur = { ...(next[fx.id] ?? {}) };
-    const n = Number(raw);
+    const n = Math.round(Number(raw));
     if (raw.trim() === "" || !Number.isFinite(n) || n === def) delete cur[key];
     else cur[key] = n;
     if (Object.keys(cur).length) next[fx.id] = cur;
@@ -38,6 +38,7 @@ export function StripEffects({ effects, value, onChange }: Props) {
                   <label>{p.label}</label>
                   <input
                     type="number"
+                    step={1}
                     min={p.min}
                     max={p.max}
                     placeholder={String(p.default)}

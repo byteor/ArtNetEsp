@@ -2,6 +2,7 @@
 // Fire effect ("hot coal"): flames of varying width heat up / cool down along a sin curve.
 // Based on Fire2012 / the legacy Fire effect. Platform-free.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <vector>
@@ -40,10 +41,6 @@ public:
         _minWidth = static_cast<uint8_t>(minW);
         _maxWidth = static_cast<uint8_t>(maxW);
         _defaultHeat = minH + (maxH - minH) / 2;
-
-        const float step = 2.0f * 3.14159265358979f / ANIMATION_LENGTH;
-        for (int i = 0; i < ANIMATION_LENGTH; i++)
-            _animation[i] = std::sin(step * i);
     }
 
     void render(Rgb *frame, uint16_t length, Rng &rng) override
@@ -129,7 +126,7 @@ private:
             Flame &f = _flames[i];
             if (f.progress == 0)
                 continue;
-            int newHeat = static_cast<int>(static_cast<float>(f.heat) * _animation[f.progress]);
+            int newHeat = static_cast<int>(static_cast<float>(f.heat) * animation()[f.progress]);
             for (int j = 0; j < f.width; j++)
             {
                 int newValue = newHeat - j * newHeat / f.width;
@@ -147,7 +144,20 @@ private:
     int _defaultHeat = 0;
     std::vector<Flame> _flames;
     std::vector<uint8_t> _heat;
-    float _animation[ANIMATION_LENGTH];
+
+    // One shared sin table for all Fire instances (built once on first use).
+    static const std::array<float, ANIMATION_LENGTH> &animation()
+    {
+        static const std::array<float, ANIMATION_LENGTH> table = []
+        {
+            std::array<float, ANIMATION_LENGTH> t{};
+            const float step = 2.0f * 3.14159265358979f / ANIMATION_LENGTH;
+            for (int i = 0; i < ANIMATION_LENGTH; i++)
+                t[i] = std::sin(step * i);
+            return t;
+        }();
+        return table;
+    }
 };
 
 inline std::unique_ptr<Effect> createFire(uint16_t length, const int32_t *params)

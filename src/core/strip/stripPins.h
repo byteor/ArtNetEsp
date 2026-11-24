@@ -33,11 +33,34 @@ inline const uint8_t *allowedStripPins(StripChip chip, size_t &count)
     return nullptr; // any valid GPIO
 }
 
+// Conservative per-variant output-capable GPIO tables (NeoPixelBus aborts in rmt_config()
+// on a pin that cannot drive output, which boot-loops before WiFi/web are up):
+//  - ESP32:    0-5, 12-19, 21-23, 25-27, 32-33. Excludes 6-11 (SPI flash), 20/24/28-31
+//              (nonexistent) and 34-39 (input-only).
+//  - ESP32-S2: 0-21, 33-45. Excludes 22-25 (nonexistent), 26-32 (flash/PSRAM), 46 (input-only).
+//  - ESP32-S3: 0-21, 38-48. Excludes 22-25 (nonexistent), 26-32 (flash/PSRAM) and 33-37
+//              (octal flash/PSRAM on some modules).
+inline bool isStripOutputGpio(uint8_t pin, StripChip chip)
+{
+    switch (chip)
+    {
+    case StripChip::Esp32:
+        return pin <= 5 || (pin >= 12 && pin <= 19) || (pin >= 21 && pin <= 23) || pin == 25 || pin == 26 ||
+               pin == 27 || pin == 32 || pin == 33;
+    case StripChip::Esp32S2:
+        return pin <= 21 || (pin >= 33 && pin <= 45);
+    case StripChip::Esp32S3:
+        return pin <= 21 || (pin >= 38 && pin <= 48);
+    default:
+        return false;
+    }
+}
+
 inline bool isAllowedStripPin(uint8_t pin, StripChip chip)
 {
     if (chip == StripChip::Esp8266)
         return pin >= 1 && pin <= 3;
-    return isValidGpio(pin, true);
+    return isValidGpio(pin, true) && isStripOutputGpio(pin, chip);
 }
 
 inline uint8_t maxStrips(StripChip chip)

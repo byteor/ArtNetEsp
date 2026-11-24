@@ -11,11 +11,13 @@ interface Props {
   onChange: (d: DeviceConfig) => void;
   onRemove: () => void;
   info?: Info;
+  // Status-LED / button GPIOs; a STRIP on either is disabled by the firmware.
+  reservedPins?: number[];
   // True when adding another STRIP is blocked (never blocks an existing one).
   stripLimitHit?: boolean;
 }
 
-export function DeviceCard({ index, device, onChange, onRemove, info, stripLimitHit }: Props) {
+export function DeviceCard({ index, device, onChange, onRemove, info, stripLimitHit, reservedPins }: Props) {
   const stripFx = info?.strip_effects;
   const stripPins = info?.strip_pins;
   const types: DmxType[] = stripFx
@@ -23,7 +25,7 @@ export function DeviceCard({ index, device, onChange, onRemove, info, stripLimit
     : TYPES;
   const changeType = (nt: DmxType) => {
     if (nt === "STRIP") {
-      const pin = stripPins?.length && !stripPins.includes(device.pin) ? stripPins[0] : device.pin;
+      const pin = stripPins?.length ? stripPins[0] : device.pin;
       onChange({
         ...device,
         type: nt,
@@ -119,6 +121,12 @@ export function DeviceCard({ index, device, onChange, onRemove, info, stripLimit
               value={device.threshold}
               onInput={(e) => set("threshold", Number(e.currentTarget.value))}
             />
+          </div>
+        )}
+        {t === "STRIP" && reservedPins?.includes(device.pin) && (
+          <div class="warn">
+            GPIO {device.pin} is the status LED or button pin; the firmware will disable this strip.
+            Pick another pin.
           </div>
         )}
         {t === "STRIP" && (

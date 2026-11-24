@@ -206,7 +206,8 @@ macros), not fixed constants.
 breaks a rule is silently downgraded to `DISABLED` (the rest of the config is
 kept): (1) more strips than the chip allows (ESP8266 1, ESP32 8, ESP32-S2/S3 4);
 (2) ESP8266: `pin` not in {1,2,3} (a STRIP without `pin` gets `3`); other chips:
-`pin` not a valid GPIO; (3) `pin` equals `hw.ledPin` or `hw.buttonPin`;
+`pin` not an output-capable, non-flash/PSRAM GPIO (ESP32: 0-5, 12-19, 21-23, 25-27,
+32-33; S2: 0-21, 33-45; S3: 0-21, 38-48); (3) `pin` equals `hw.ledPin` or `hw.buttonPin`;
 (4) `pin` equals the pin of another enabled non-REPEATER device (for two strips
 the later one loses); (5) ESP8266: `pin` 2 while a REPEATER is configured.
 Boards without strip support (Sonoff) also downgrade STRIP to `DISABLED`.
@@ -244,7 +245,7 @@ Populated fresh per request. Nested under `info` in `GET /config`; the **body** 
 | `dmx_dropped_writes` | int | DMX-port writes dropped on lock timeout since boot. **Optional** — absent on builds without a DMX port (sonoff) and on firmware < 2026.2 w/ contract < 2.0.0. |
 | `ota` | bool | Whether OTA `/update` is compiled in. UI hides the OTA link when `false`. |
 | `strip_effects` | array | **Optional** (absent on builds without strip support, e.g. sonoff). Effect catalogue in registry order: `{value, id, name, params:[{key,label,min,max,default}]}`. `value` is the DMX effect-select value; `id` is the key used in `dmx[].effects`. The web UI renders effect settings from this. |
-| `strip_pins` | int[] | **Optional.** Allowed STRIP GPIOs where restricted (ESP8266: `[3,2,1]`). Omitted on the ESP32 family (any valid GPIO). |
+| `strip_pins` | int[] | **Optional.** Allowed STRIP GPIOs where restricted (ESP8266: `[3,2,1]`). Omitted on the ESP32 family (see the per-chip ranges in the validation rules). |
 | `max_strips` | int | **Optional.** Max STRIP devices on this chip (ESP8266 1). Present with `strip_effects`. |
 
 ## 7. UI / UX specification (configuration SPA)
@@ -325,7 +326,7 @@ identical UX with any framework.
   **STRIP rules.** `STRIP` appears in the Type select only when
   `info.strip_effects` is present. The GPIO pin is a `<select>` of
   `info.strip_pins` when present (switching a card to STRIP sets the pin to
-  `strip_pins[0]` if the current pin is not allowed), otherwise a number input.
+  `strip_pins[0]`), otherwise a number input.
   The `STRIP` type option is disabled on other cards once `info.max_strips`
   STRIP devices exist; a warning is shown if the list already exceeds it.
   The **Effect settings** group has one sub-section per `strip_effects` entry,
@@ -402,7 +403,10 @@ identical UX with any framework.
   parse with defaults (`60`, `GRB`, none). Server-side STRIP pin/count validation
   downgrades offending entries to `DISABLED`.
 - New optional `info` keys `strip_effects`, `strip_pins`, `max_strips` (§6.5);
-  SPA STRIP device card with discovered effect settings (§7.3).
+  SPA STRIP device card with discovered effect settings (§7.3). On the ESP32
+  family STRIP pins are limited to output-capable, non-flash/PSRAM GPIOs.
+  Switching a card to STRIP always selects `strip_pins[0]` and the card warns
+  when the pin equals `hw.ledPin`/`hw.buttonPin`.
 
 ### 2.0.0 — 2026-07-16 — `Breaking`
 
