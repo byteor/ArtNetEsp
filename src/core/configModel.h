@@ -7,8 +7,11 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "core/dmxTypes.h"
+#include "core/strip/color.h"
+#include "core/strip/effect.h"
 
 namespace core
 {
@@ -23,6 +26,10 @@ struct DeviceConfig
     uint8_t pin = 0;                  // Pin (Arduino numbering)
     uint8_t level = 0;                // Active level: 0=LOW, 1=HIGH
     bool blackout = true;             // B20: blackout this device on DMX silence
+    // DmxType::Strip only (stored/round-tripped for every type):
+    uint16_t length = strip::DEFAULT_STRIP_LENGTH;         // LED count, 1..MAX_STRIP_LEDS
+    strip::ColorOrder colorOrder = strip::ColorOrder::GRB; // wire colour order
+    std::vector<strip::StripParam> effects;                // per-effect parameter overrides
 };
 
 struct HardwareConfig

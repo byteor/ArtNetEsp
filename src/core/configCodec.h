@@ -35,6 +35,27 @@ inline DeviceConfig dmxChannelFromJson(JsonVariantConst obj, const DeviceConfig 
     cfg.pulse = obj["pulse"] | defaults.pulse;
     cfg.threshold = obj["threshold"] | defaults.threshold;
     cfg.blackout = obj["blackout"] | defaults.blackout;
+
+    int32_t len = obj["length"] | static_cast<int32_t>(defaults.length);
+    if (len < 1)
+        len = 1;
+    if (len > strip::MAX_STRIP_LEDS)
+        len = strip::MAX_STRIP_LEDS;
+    cfg.length = static_cast<uint16_t>(len);
+    if (obj["colorOrder"].is<const char *>())
+        cfg.colorOrder = strip::colorOrderFromWire(obj["colorOrder"].as<const char *>());
+    else
+        cfg.colorOrder = defaults.colorOrder;
+    JsonObjectConst effects = obj["effects"].as<JsonObjectConst>();
+    for (JsonPairConst eff : effects)
+    {
+        JsonObjectConst params = eff.value().as<JsonObjectConst>();
+        for (JsonPairConst kv : params)
+        {
+            if (kv.value().is<int32_t>())
+                cfg.effects.push_back({eff.key().c_str(), kv.key().c_str(), kv.value().as<int32_t>()});
+        }
+    }
     return cfg;
 }
 
@@ -48,6 +69,17 @@ inline void dmxChannelToJson(const DeviceConfig &cfg, JsonObject obj)
     obj["pulse"] = cfg.pulse;
     obj["threshold"] = cfg.threshold;
     obj["blackout"] = cfg.blackout;
+    obj["length"] = cfg.length;
+    obj["colorOrder"] = strip::toWireString(cfg.colorOrder);
+    if (!cfg.effects.empty())
+    {
+        JsonObject effects = obj["effects"].to<JsonObject>();
+        for (const strip::StripParam &p : cfg.effects)
+        {
+            JsonObject e = effects[p.effect.c_str()].to<JsonObject>();
+            e[p.key.c_str()] = p.value;
+        }
+    }
 }
 
 // Reads the "hw" object. Any field missing/null in obj is left as the

@@ -45,6 +45,12 @@ void test_fromWireString_unknown_is_disabled(void)
     TEST_ASSERT_EQUAL(DmxType::Disabled, fromWireString(""));
 }
 
+void test_strip_wire_string_round_trip(void)
+{
+    TEST_ASSERT_EQUAL_STRING("STRIP", toWireString(DmxType::Strip));
+    TEST_ASSERT_EQUAL(DmxType::Strip, fromWireString("STRIP"));
+}
+
 int main(int argc, char **argv)
 {
     UNITY_BEGIN();
@@ -54,5 +60,6 @@ int main(int argc, char **argv)
     RUN_TEST(test_fromWireString_accepts_canonical_relay_alias);
     RUN_TEST(test_fromWireString_round_trip);
     RUN_TEST(test_fromWireString_unknown_is_disabled);
+    RUN_TEST(test_strip_wire_string_round_trip);
     return UNITY_END();
 }

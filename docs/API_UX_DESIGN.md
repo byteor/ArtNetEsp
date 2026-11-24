@@ -1,6 +1,6 @@
 # ArtNetEsp — REST API & UI Design Contract
 
-**Contract version: 2.0.0** · Last updated: 2026-07-16 · Applies to firmware 2026.2.x
+**Contract version: 2.1.0** · Last updated: 2026-11-24 · Applies to firmware 2026.2.x
 
 ## 1. Purpose & authority
 
@@ -192,12 +192,24 @@ macros), not fixed constants.
 |---|---|---|---|---|
 | `channel` | int | `0` | all | Start DMX channel. UI range **1–512**. |
 | `type` | enum string | `DISABLED` | — | See §6.4. |
-| `pin` | int | board | BINARY, DIMMER, SERVO | Output GPIO. |
+| `pin` | int | board (STRIP on ESP8266: `3`) | BINARY, DIMMER, SERVO, STRIP | Output GPIO. For STRIP see the validation rules below. |
 | `level` | `"HIGH"`/`"LOW"` | `"LOW"` | BINARY, DIMMER | Active level. Any value other than (case-insensitive) `"high"` reads as `LOW`. |
 | `threshold` | int | `127` | BINARY | On/off threshold, `0–255`. |
 | `pulse` | int | `10` | DIMMER | Strobe pulse length. |
 | `multiplier` | int | `1` | DIMMER | Strobe period multiplier. |
 | `blackout` | bool | `true` | all (except DISABLED in UI) | Black out this device on DMX-signal loss (~5 s). |
+| `length` | int | `60` | STRIP | LED count; clamped to `1–300` on input. Always serialized. |
+| `colorOrder` | string | `"GRB"` | STRIP | One of `RGB`,`RBG`,`GRB`,`GBR`,`BRG`,`BGR`; missing/unknown reads as `GRB`. Always serialized. |
+| `effects` | object | omitted | STRIP | Per-effect parameter overrides `{ "<effectId>": { "<paramKey>": <int> } }` (e.g. `{"fire":{"sparking":60}}`). Integer values only (others are ignored); serialized only when non-empty. Values are clamped to each parameter's range at use time. |
+
+**STRIP validation (server-side, on every config parse).** A STRIP entry that
+breaks a rule is silently downgraded to `DISABLED` (the rest of the config is
+kept): (1) more strips than the chip allows (ESP8266 1, ESP32 8, ESP32-S2/S3 4);
+(2) ESP8266: `pin` not in {1,2,3} (a STRIP without `pin` gets `3`); other chips:
+`pin` not a valid GPIO; (3) `pin` equals `hw.ledPin` or `hw.buttonPin`;
+(4) `pin` equals the pin of another enabled non-REPEATER device (for two strips
+the later one loses); (5) ESP8266: `pin` 2 while a REPEATER is configured.
+Boards without strip support (Sonoff) also downgrade STRIP to `DISABLED`.
 
 Fields not used by a given `type` are still stored/round-tripped; the UI simply
 hides them.
@@ -210,6 +222,7 @@ hides them.
 | `DIMMER` | PWM dimmer (2 channels: level + strobe) | |
 | `SERVO` | DMX→servo pulse-width | |
 | `REPEATER` | Art-Net→DMX512 gateway (full universe) | |
+| `STRIP` | Addressable LED strip with built-in effects | Uses `length`, `colorOrder`, `effects`, `pin`. |
 | `DISABLED` | No output | Unrecognized values map here. |
 
 ### 6.5 `info` object (output-only)
@@ -363,6 +376,13 @@ identical UX with any framework.
 
 > Append-only, newest first. One entry per contract-version bump. Tag each
 > `Compatible` or `Breaking`. See §4 for when an entry is required.
+
+### 2.1.0 — 2026-11-24 — `Compatible`
+
+- **New device type `STRIP`** (addressable LED strip with effects) in §6.4.
+- New optional `dmx[]` keys `length`, `colorOrder`, `effects` (§6.3); old configs
+  parse with defaults (`60`, `GRB`, none). Server-side STRIP pin/count validation
+  downgrades offending entries to `DISABLED`.
 
 ### 2.0.0 — 2026-07-16 — `Breaking`
 

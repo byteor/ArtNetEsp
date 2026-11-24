@@ -16,6 +16,7 @@ enum class DmxType : uint8_t
     Dimmer = 2,
     Servo = 3,
     Repeater = 4, // AKA Art-Net --> DMX gateway
+    Strip = 5,    // Addressable LED strip with effects
 };
 
 // Full DMX universe size (channels 1-512) and the on-the-wire packet size
@@ -39,6 +40,8 @@ inline const char *toWireString(DmxType type)
         return "SERVO";
     case DmxType::Repeater:
         return "REPEATER";
+    case DmxType::Strip:
+        return "STRIP";
     case DmxType::Disabled:
     default:
         return "DISABLED";
@@ -57,6 +60,8 @@ inline DmxType fromWireString(const char *type)
         return DmxType::Servo;
     if (strcmp(type, "REPEATER") == 0)
         return DmxType::Repeater;
+    if (strcmp(type, "STRIP") == 0)
+        return DmxType::Strip;
     return DmxType::Disabled;
 }
 

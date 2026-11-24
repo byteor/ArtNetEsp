@@ -271,6 +271,107 @@ static void test_isValidGpio()
     TEST_ASSERT_FALSE(core::isValidGpio(49, true));
 }
 
+void test_strip_fields_round_trip(void)
+{
+    JsonDocument in;
+    deserializeJson(in, R"({"channel":1,"type":"STRIP","pin":3,"level":"LOW","multiplier":1,"pulse":10,"threshold":127,"blackout":true,"length":120,"colorOrder":"BGR","effects":{"fire":{"sparking":60}}})");
+    DeviceConfig defaults;
+    DeviceConfig cfg = core::dmxChannelFromJson(in.as<JsonVariantConst>(), defaults);
+    TEST_ASSERT_EQUAL(static_cast<int>(DmxType::Strip), static_cast<int>(cfg.type));
+    TEST_ASSERT_EQUAL(120, cfg.length);
+    TEST_ASSERT_EQUAL(static_cast<int>(core::strip::ColorOrder::BGR), static_cast<int>(cfg.colorOrder));
+    TEST_ASSERT_EQUAL(1, cfg.effects.size());
+    TEST_ASSERT_EQUAL_STRING("fire", cfg.effects[0].effect.c_str());
+    TEST_ASSERT_EQUAL_STRING("sparking", cfg.effects[0].key.c_str());
+    TEST_ASSERT_EQUAL(60, cfg.effects[0].value);
+
+    JsonDocument out;
+    core::dmxChannelToJson(cfg, out.to<JsonObject>());
+    std::string a, b;
+    serializeJson(in, a);
+    serializeJson(out, b);
+    TEST_ASSERT_EQUAL_STRING(a.c_str(), b.c_str());
+}
+
+void test_strip_defaults_when_missing(void)
+{
+    JsonDocument in;
+    deserializeJson(in, R"({"channel":1,"type":"STRIP"})");
+    DeviceConfig defaults;
+    DeviceConfig cfg = core::dmxChannelFromJson(in.as<JsonVariantConst>(), defaults);
+    TEST_ASSERT_EQUAL(60, cfg.length);
+    TEST_ASSERT_EQUAL(static_cast<int>(core::strip::ColorOrder::GRB), static_cast<int>(cfg.colorOrder));
+    TEST_ASSERT_TRUE(cfg.effects.empty());
+    JsonDocument out;
+    core::dmxChannelToJson(cfg, out.to<JsonObject>());
+    TEST_ASSERT_TRUE(out["effects"].isNull());
+    TEST_ASSERT_EQUAL(60, out["length"].as<int>());
+    TEST_ASSERT_EQUAL_STRING("GRB", out["colorOrder"].as<const char *>());
+}
+
+void test_strip_length_clamped(void)
+{
+    DeviceConfig defaults;
+    JsonDocument a, b;
+    deserializeJson(a, R"({"type":"STRIP","length":0})");
+    deserializeJson(b, R"({"type":"STRIP","length":5000})");
+    TEST_ASSERT_EQUAL(1, core::dmxChannelFromJson(a.as<JsonVariantConst>(), defaults).length);
+    TEST_ASSERT_EQUAL(300, core::dmxChannelFromJson(b.as<JsonVariantConst>(), defaults).length);
+}
+
+void test_strip_effects_non_int_skipped(void)
+{
+    DeviceConfig defaults;
+    JsonDocument a;
+    deserializeJson(a, R"({"type":"STRIP","effects":{"fire":{"sparking":"hot"},"spark":"x"}})");
+    TEST_ASSERT_TRUE(core::dmxChannelFromJson(a.as<JsonVariantConst>(), defaults).effects.empty());
+}
+
+void test_full_esp8266_config_fits_buffer(void)
+{
+    JsonDocument doc;
+    JsonObject hwObj = doc["hw"].to<JsonObject>();
+    HardwareConfig hw;
+    hw.pwmFreq = 1000;
+    hw.ledPin = 16;
+    hw.buttonPin = 0;
+    hw.longPressDelay = 5000;
+    hw.authEnabled = true;
+    hw.authUser = std::string(31, 'u');
+    hw.authPass = std::string(31, 'p');
+    core::hardwareToJson(hw, hwObj, true);
+    doc["configVersion"] = 1;
+    doc["_needReboot"] = false;
+    doc["host"] = std::string(31, 'h');
+    doc["universe"] = 0;
+    JsonArray arr = doc["dmx"].to<JsonArray>();
+    DeviceConfig strip;
+    strip.channel = 1;
+    strip.type = DmxType::Strip;
+    strip.pin = 3;
+    strip.length = 300;
+    strip.colorOrder = core::strip::ColorOrder::BGR;
+    const char *fire[] = {"sparking", "flames", "minWidth", "maxWidth", "minHeat", "maxHeat"};
+    const char *spark[] = {"sparking", "count", "fadeFrames", "minBrightness", "maxBrightness"};
+    const char *wonder[] = {"chases", "chaseSpeed", "sparks", "sparking"};
+    for (const char *k : fire)
+        strip.effects.push_back({"fire", k, 255});
+    for (const char *k : spark)
+        strip.effects.push_back({"spark", k, 255});
+    for (const char *k : wonder)
+        strip.effects.push_back({"wonder", k, 255});
+    core::dmxChannelToJson(strip, arr.add<JsonObject>());
+    for (int i = 0; i < 3; i++)
+    {
+        DeviceConfig d = sampleDeviceConfig();
+        d.channel = 10 + i * 2;
+        core::dmxChannelToJson(d, arr.add<JsonObject>());
+    }
+    size_t n = measureJson(doc);
+    printf("measured config JSON size: %zu\n", n);
+    TEST_ASSERT_LESS_THAN(2048, n);
+}
+
 int main(int argc, char **argv)
 {
     UNITY_BEGIN();
@@ -284,5 +385,10 @@ int main(int argc, char **argv)
     RUN_TEST(test_hardware_tojson_redacts_authpass_without_secrets);
     RUN_TEST(test_hardware_fromjson_empty_authpass_means_unchanged);
     RUN_TEST(test_isValidGpio);
+    RUN_TEST(test_strip_fields_round_trip);
+    RUN_TEST(test_strip_defaults_when_missing);
+    RUN_TEST(test_strip_length_clamped);
+    RUN_TEST(test_strip_effects_non_int_skipped);
+    RUN_TEST(test_full_esp8266_config_fits_buffer);
     return UNITY_END();
 }
