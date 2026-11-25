@@ -18,18 +18,30 @@ void LedStrip::start()
         LOG(F("Strip: no output available for this pin/channel, strip inert"));
         return;
     }
+    // Don't begin() the output here: App starts devices before WiFi, and on
+    // ESP8266 the GPIO3 DMA (I2S/SLC) output running while WiFi initializes
+    // the radio corrupts the heap -> Exception (3) in umm_malloc at boot,
+    // i.e. a boot loop. tick() only runs from App::loop(), after WiFi is up,
+    // so the output is started there instead (same on every chip).
+    outputStarted = false;
+    lastFrame = millis();
+    frame();
+}
+
+void LedStrip::startOutput()
+{
     output->begin();
     const uint8_t black[3] = {0, 0, 0};
     for (uint16_t i = 0; i < controller.length(); i++)
         output->setPixel(i, black);
     output->show();
-    lastFrame = millis();
-    frame();
+    outputStarted = true;
 }
 
 void LedStrip::stop()
 {
     output.reset();
+    outputStarted = false;
 }
 
 void LedStrip::flip()
@@ -56,6 +68,8 @@ void LedStrip::set(uint16_t ch, uint8_t data)
 
 void LedStrip::tick()
 {
+    if (output && !outputStarted)
+        startOutput();
     if (output && millis() - lastFrame >= core::strip::FRAME_INTERVAL_MS && output->canShow())
     {
         lastFrame = millis();

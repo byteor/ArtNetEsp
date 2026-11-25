@@ -24,7 +24,11 @@ protected:
     core::strip::StripController controller;
     std::vector<core::strip::Rgb> frameBuf;
     std::unique_ptr<StripOutput> output;
+    // output->begin() is deferred to the first tick() - see start().
+    bool outputStarted = false;
     unsigned long lastFrame = 0;
+    // begin() + blank the strip; called once from tick().
+    void startOutput();
 
 public:
     LedStrip(uint8_t universe, const art::DeviceConfig &cfg);
