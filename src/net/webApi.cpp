@@ -13,11 +13,36 @@
 #include "platform/stripChip.h"
 #endif
 #if FEATURE_DMX_PORT
+#include "core/dmxfx/effectRegistry.h"
 #include "dmx/dmx.h"
 #endif
 
 namespace webApi
 {
+
+// Effect discovery list (shared shape for strip_effects and dmx_effects):
+// [{value, id, name, params: [{key, label, min, max, default}]}].
+template <typename Info>
+static void effectsToJson(JsonArray fx, const Info *list, size_t count)
+{
+    for (size_t i = 0; i < count; i++)
+    {
+        JsonObject e = fx.add<JsonObject>();
+        e["value"] = list[i].dmxValue;
+        e["id"] = list[i].id;
+        e["name"] = list[i].name;
+        JsonArray params = e["params"].to<JsonArray>();
+        for (uint8_t j = 0; j < list[i].paramCount; j++)
+        {
+            JsonObject p = params.add<JsonObject>();
+            p["key"] = list[i].params[j].key;
+            p["label"] = list[i].params[j].label;
+            p["min"] = list[i].params[j].min;
+            p["max"] = list[i].params[j].max;
+            p["default"] = list[i].params[j].def;
+        }
+    }
+}
 
 namespace
 {
@@ -99,30 +124,14 @@ void fillInfo(JsonObject info)
     // Additive (contract 2.0.0): DmxPort writes dropped on mutex timeout -
     // makes Gotcha #5's silent-drop behavior observable.
     info["dmx_dropped_writes"] = DmxPort::instance().getDroppedWrites();
+    // Additive (contract 2.2.0): DMX_EFFECT discovery, same shape as strip_effects.
+    effectsToJson(info["dmx_effects"].to<JsonArray>(), core::dmxfx::effects(), core::dmxfx::effectCount());
 #endif
 #if FEATURE_STRIP
     // Additive (contract 2.1.0): LED-strip discovery so the web UI can render
     // effect settings from what the firmware actually supports.
     {
-        JsonArray fx = info["strip_effects"].to<JsonArray>();
-        const core::strip::EffectInfo *list = core::strip::effects();
-        for (size_t i = 0; i < core::strip::effectCount(); i++)
-        {
-            JsonObject e = fx.add<JsonObject>();
-            e["value"] = list[i].dmxValue;
-            e["id"] = list[i].id;
-            e["name"] = list[i].name;
-            JsonArray params = e["params"].to<JsonArray>();
-            for (uint8_t j = 0; j < list[i].paramCount; j++)
-            {
-                JsonObject p = params.add<JsonObject>();
-                p["key"] = list[i].params[j].key;
-                p["label"] = list[i].params[j].label;
-                p["min"] = list[i].params[j].min;
-                p["max"] = list[i].params[j].max;
-                p["default"] = list[i].params[j].def;
-            }
-        }
+        effectsToJson(info["strip_effects"].to<JsonArray>(), core::strip::effects(), core::strip::effectCount());
         size_t pinCount = 0;
         const uint8_t *pins = core::strip::allowedStripPins(currentStripChip(), pinCount);
         if (pins && pinCount)

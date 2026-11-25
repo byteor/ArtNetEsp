@@ -53,7 +53,10 @@ struct EffectInfo
 };
 
 // out[i] = stored value for (e.id, params[i].key) clamped to [min,max], else def.
-inline void resolveParams(const EffectInfo &e, const std::vector<StripParam> &stored, int32_t out[MAX_EFFECT_PARAMS])
+// Generic over the info struct (needs .id/.params/.paramCount) so DMX effects
+// (core/dmxfx) share the same parameter model.
+template <typename Info>
+inline void resolveParams(const Info &e, const std::vector<StripParam> &stored, int32_t out[MAX_EFFECT_PARAMS])
 {
     for (uint8_t i = 0; i < MAX_EFFECT_PARAMS; i++)
         out[i] = 0;

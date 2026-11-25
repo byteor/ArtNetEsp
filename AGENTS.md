@@ -104,6 +104,13 @@ src/
 │   ├── fireEffect.h / sparkEffect.h / wonderEffect.h  # the three ported effects (DMX 1 / 2 / 3)
 │   ├── stripController.h # DMX value -> active effect selection, restart-on-change, flip/resume
 │   └── stripPins.h   # StripChip, allowed pins per chip, max strips, validateStrips()
+├── core/dmxfx/       # DMX_EFFECT effect plugins - platform-free (natively tested, see test_dmxfx)
+│   ├── effect.h      # Effect interface (render(elapsedMs, DmxOut&)), DmxOut, EffectInfo; reuses
+│   │                  #   strip's ParamDesc/StripParam/resolveParams (shared `effects` config shape)
+│   ├── effectRegistry.h  # kEffects[] - register an effect here; DMX values permanent, own numbering
+│   ├── blinkEffect.h # Blink (DMX 1) - framework test effect, one output channel
+│   ├── dmxFxController.h # DMX value -> active effect; tracks written channels, zeroes them on stop
+│   └── dmxFxRules.h  # validateDmxEffects(): a REPEATER disables every DMX_EFFECT
 ├── net/
 │   ├── artnetService.h/.cpp  # ArtnetService - Art-Net UDP receive; single-path slice dispatch
 │   │                  #   to device->onDmx(universe, slice) - see §5
@@ -135,6 +142,7 @@ src/
 │   │                  #   (level, strobe speed); #if FEATURE_DIMMER self-guarded
 │   ├── dmxServo.h    # DmxServo - DMX 0-255 -> servo microseconds (header-only)
 │   ├── repeater.h    # DmxRepeater - Art-Net -> DMX512 gateway via DmxPort, 512ch (header-only)
+│   ├── dmxEffect.h   # DmxEffectDevice - 1 input channel -> core::dmxfx effect -> DmxPort (FEATURE_DMX_PORT)
 │   ├── strip.h/cpp   # LedStrip : Device - owns the active effect, frame timer, DMX -> effect (FEATURE_STRIP)
 │   └── stripOutput.h/cpp  # NeoPixelBus output: color-order translation + runtime pin/method wrapper
 └── dmx/
@@ -150,7 +158,8 @@ test/
 ├── test_stripcore/   # native tests for src/core/strip/color.h helpers
 ├── test_stripeffects/ # golden test (fire=1, spark=2, wonder=3, unique ids) + per-effect frame snapshots
 ├── test_stripcontroller/ # DMX value -> effect selection, restart/flip semantics
-└── test_strippins/   # stripPins.h rules: per-chip pins, max strips, validateStrips()
+├── test_strippins/   # stripPins.h rules: per-chip pins, max strips, validateStrips()
+└── test_dmxfx/       # DMX effects: golden values (blink=1), blink timing, controller, REPEATER rule
 
 web/                     # web-UI SOURCE (Vite + Preact + TS) - Gotcha #13. `npm run build`
 ├── src/                 #   emits the minified bundle into data/www/ (committed)
@@ -268,7 +277,7 @@ void setBlackout(bool enabled);       // sets blackoutOnSilence
 
 The default `tick()` blacks out the device (`set(channel, 0)`) if `frame()` hasn't been called in `DMX_SILENCE_TIMEOUT` (5000ms) — unless `manualOverride` is set (by `flip()`, until the next real `frame()`) or `blackoutOnSilence` is `false` (set via `setBlackout()`, wired from the per-device `"blackout"` config flag, default `true`) — see Gotcha #10. The default `onDmx()` does a relative change-detect loop: for `i in [0, min(len, channelCount()))`, channel `firstChannel() + i` gets `set()` if `data[i] != get()`.
 
-**The five concrete types:**
+**The six concrete types:**
 
 | Type (config) | Class | File | What it does |
 |---|---|---|---|
@@ -277,8 +286,9 @@ The default `tick()` blacks out the device (`set(channel, 0)`) if `frame()` hasn
 | `SERVO` | `DmxServo` | `device/dmxServo.h` | Maps DMX 0–255 to servo pulse width (500–2500µs) via `getAngleValue()` |
 | `REPEATER` | `DmxRepeater` | `device/repeater.h` | Overrides `onDmx` directly: bulk-writes the full 512-byte Art-Net frame to a physical DMX512 line via `DmxPort::writeFrame`. Universe is currently ignored (README TODO) |
 | `STRIP` | `LedStrip` | `device/strip.h`/`.cpp` | One channel selects an effect from `core::strip` (`0` = off, unassigned = off); `length`/`colorOrder`/`pin`/`effects` config. Frame timer ~54 ms via `tick()`. `#if FEATURE_STRIP` gated. Details: `docs/STRIP_EFFECTS.md` |
+| `DMX_EFFECT` | `DmxEffectDevice` | `device/dmxEffect.h` | One input channel selects an effect from `core::dmxfx` (`0`/unassigned = off), rendered every ~20 ms into the shared `DmxPort` (the REPEATER's port/buffer) via `write()`; `DmxPort::refresh()` throttles the frame send to once per 40 ms across all of them. Several can coexist; any REPEATER disables them all (`validateDmxEffects`). `#if FEATURE_DMX_PORT` gated. Details: `docs/DMX_EFFECTS.md` |
 
-`"BINARY"`/`"RELAY"` (alias) → `Relay`, `"DIMMER"` → `Dimmer`, `"SERVO"` → `Servo`, `"REPEATER"` → `Repeater`, `"STRIP"` → `LedStrip` — `core::fromWireString`/`toWireString` (`src/core/dmxTypes.h`) own this mapping; `Relay` always serializes back out as `"BINARY"` (compat contract).
+`"BINARY"`/`"RELAY"` (alias) → `Relay`, `"DIMMER"` → `Dimmer`, `"SERVO"` → `Servo`, `"REPEATER"` → `Repeater`, `"STRIP"` → `LedStrip`, `"DMX_EFFECT"` → `DmxEffectDevice` — `core::fromWireString`/`toWireString` (`src/core/dmxTypes.h`) own this mapping; `Relay` always serializes back out as `"BINARY"` (compat contract).
 
 **Adding a new device type** (README's TODO lists "single-channel Dimmer" as an open item — this is a likely future task):
 1. Add an enum value to `core::DmxType` in `src/core/dmxTypes.h`, plus its `toWireString`/`fromWireString` mapping (and a native test in `test/test_dmxtypes/`)
@@ -293,6 +303,8 @@ The default `tick()` blacks out the device (`set(channel, 0)`) if `frame()` hasn
 3. Add one line to `kEffects` in `src/core/strip/effectRegistry.h`, in ascending `dmxValue` order.
 4. Extend the golden test in `test/test_stripeffects` to pin the new `value`/`id` and add a frame snapshot for it.
 5. Update `docs/STRIP_EFFECTS.md` (DMX value table, effect section, parameters) and the contract doc's `strip_effects` example if it lists values.
+
+**Adding a new DMX effect** — same plugin pattern, in `src/core/dmxfx/` (the SPA renders settings from `info.dmx_effects`): add a header with the effect class + `ParamDesc` table (copy `blinkEffect.h`; `render(elapsedMs, out)` is time-based and writes only its own channels via `out.set()` — the controller zeroes whatever it wrote when it stops), take the next free value in `src/core/dmxfx/effectRegistry.h` (numbered independently of strip effects, equally permanent), pin it in `test/test_dmxfx`, and update `docs/DMX_EFFECTS.md`.
 
 ## 7. Configuration System
 

@@ -23,6 +23,8 @@ export function DevicesSection({ draft, patch, save, busy, dirty }: SectionProps
   const maxStrips = draft.info?.max_strips;
   const stripCount = devices.filter((d) => d.type === "STRIP").length;
   const stripOver = maxStrips !== undefined && stripCount > maxStrips;
+  const fxBlocked =
+    devices.some((d) => d.type === "REPEATER") && devices.some((d) => d.type === "DMX_EFFECT");
   const add = () => setDevices([...devices, { ...DEFAULT_DEVICE }]);
 
   return (
@@ -43,6 +45,13 @@ export function DevicesSection({ draft, patch, save, busy, dirty }: SectionProps
         <div class="warn">
           This board supports at most {maxStrips} STRIP device
           {maxStrips === 1 ? "" : "s"}; extra strips will be disabled by the firmware.
+        </div>
+      )}
+
+      {fxBlocked && (
+        <div class="warn">
+          A REPEATER owns the DMX output, so the firmware will disable every DMX_EFFECT device. Use
+          one or the other on this board.
         </div>
       )}
 

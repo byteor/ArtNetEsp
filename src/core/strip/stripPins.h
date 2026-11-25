@@ -80,15 +80,16 @@ inline uint8_t maxStrips(StripChip chip)
 
 // Walks dmx in order and disables (type = Disabled) each Strip entry that breaks a rule:
 // over the chip's strip limit, pin not allowed, pin equals hw.ledPin/buttonPin, pin equals
-// another enabled non-Repeater device's pin (strip-vs-strip: the later strip loses), or
-// (ESP8266) GPIO2 while a Repeater is configured (ESPDMX owns UART1 TX = GPIO2).
+// another enabled pin-driving device's pin (strip-vs-strip: the later strip loses), or
+// (ESP8266) GPIO2 while a DMX-port device (Repeater/DmxEffect) is configured (ESPDMX owns
+// UART1 TX = GPIO2).
 // Returns the number of strips rejected.
 inline size_t validateStrips(std::vector<DeviceConfig> &dmx, const HardwareConfig &hw, StripChip chip)
 {
-    bool hasRepeater = false;
+    bool hasDmxPort = false;
     for (const DeviceConfig &d : dmx)
-        if (d.type == DmxType::Repeater)
-            hasRepeater = true;
+        if (d.type == DmxType::Repeater || d.type == DmxType::DmxEffect)
+            hasDmxPort = true;
 
     size_t rejected = 0;
     uint8_t accepted = 0;
@@ -98,14 +99,14 @@ inline size_t validateStrips(std::vector<DeviceConfig> &dmx, const HardwareConfi
         if (s.type != DmxType::Strip)
             continue;
         bool bad = accepted >= maxStrips(chip) || !isAllowedStripPin(s.pin, chip) || s.pin == hw.ledPin ||
-                   s.pin == hw.buttonPin || (chip == StripChip::Esp8266 && s.pin == 2 && hasRepeater);
+                   s.pin == hw.buttonPin || (chip == StripChip::Esp8266 && s.pin == 2 && hasDmxPort);
         for (size_t j = 0; !bad && j < dmx.size(); j++)
         {
             if (j == i)
                 continue;
             const DeviceConfig &o = dmx[j];
-            if (o.type == DmxType::Disabled || o.type == DmxType::Repeater)
-                continue;
+            if (o.type == DmxType::Disabled || o.type == DmxType::Repeater || o.type == DmxType::DmxEffect)
+                continue; // no GPIO of their own
             if (o.type == DmxType::Strip && j > i)
                 continue; // the later strip is the one rejected
             if (o.pin == s.pin)

@@ -1,6 +1,6 @@
 # ArtNetEsp — REST API & UI Design Contract
 
-**Contract version: 2.1.0** · Last updated: 2026-11-24 · Applies to firmware 2026.2.x
+**Contract version: 2.2.0** · Last updated: 2026-11-25 · Applies to firmware 2026.2.x
 
 ## 1. Purpose & authority
 
@@ -190,7 +190,7 @@ macros), not fixed constants.
 
 | Key | Type | Default | Used by types | Notes |
 |---|---|---|---|---|
-| `channel` | int | `0` | all | Start DMX channel. UI range **1–512**. |
+| `channel` | int | `0` | all | Start DMX channel (DMX_EFFECT: its single effect-select input channel). UI range **1–512**. |
 | `type` | enum string | `DISABLED` | — | See §6.4. |
 | `pin` | int | board (STRIP on ESP8266: `3`) | BINARY, DIMMER, SERVO, STRIP | Output GPIO. For STRIP see the validation rules below. |
 | `level` | `"HIGH"`/`"LOW"` | `"LOW"` | BINARY, DIMMER | Active level. Any value other than (case-insensitive) `"high"` reads as `LOW`. |
@@ -200,7 +200,7 @@ macros), not fixed constants.
 | `blackout` | bool | `true` | all (except DISABLED in UI) | Black out this device on DMX-signal loss (~5 s). |
 | `length` | int | `60` | STRIP | LED count; clamped to `1–300` on input. Always serialized. |
 | `colorOrder` | string | `"GRB"` | STRIP | One of `RGB`,`RBG`,`GRB`,`GBR`,`BRG`,`BGR`; missing/unknown reads as `GRB`. Always serialized. |
-| `effects` | object | omitted | STRIP | Per-effect parameter overrides `{ "<effectId>": { "<paramKey>": <int> } }` (e.g. `{"fire":{"sparking":60}}`). Integer values only (others are ignored); serialized only when non-empty. Values are clamped to each parameter's range at use time. |
+| `effects` | object | omitted | STRIP, DMX_EFFECT | Per-effect parameter overrides `{ "<effectId>": { "<paramKey>": <int> } }` (e.g. `{"fire":{"sparking":60}}`). Integer values only (others are ignored); serialized only when non-empty. Values are clamped to each parameter's range at use time. |
 
 **STRIP validation (server-side, on every config parse).** A STRIP entry that
 breaks a rule is silently downgraded to `DISABLED` (the rest of the config is
@@ -208,9 +208,16 @@ kept): (1) more strips than the chip allows (ESP8266 1, ESP32 8, ESP32-S2/S3 4);
 (2) ESP8266: `pin` not in {1,2,3} (a STRIP without `pin` gets `3`); other chips:
 `pin` not an output-capable, non-flash/PSRAM GPIO (ESP32: 0-5, 12-19, 21-23, 25-27,
 32-33; S2: 0-21, 33-45; S3: 0-21, 38-48); (3) `pin` equals `hw.ledPin` or `hw.buttonPin`;
-(4) `pin` equals the pin of another enabled non-REPEATER device (for two strips
-the later one loses); (5) ESP8266: `pin` 2 while a REPEATER is configured.
+(4) `pin` equals the pin of another enabled pin-driving device (REPEATER and
+DMX_EFFECT have no pin; for two strips the later one loses); (5) ESP8266: `pin` 2
+while a REPEATER or DMX_EFFECT is configured (both own the DMX UART, TX = GPIO2).
 Boards without strip support (Sonoff) also downgrade STRIP to `DISABLED`.
+
+**DMX_EFFECT validation (server-side).** If any REPEATER is configured, every
+DMX_EFFECT entry is downgraded to `DISABLED` (the REPEATER owns the DMX output).
+Any number of DMX_EFFECT entries may coexist - they share one DMX output and each
+writes only its own effect's channels. Boards without a DMX port (Sonoff) also
+downgrade DMX_EFFECT to `DISABLED`.
 
 Fields not used by a given `type` are still stored/round-tripped; the UI simply
 hides them.
@@ -224,6 +231,7 @@ hides them.
 | `SERVO` | DMX→servo pulse-width | |
 | `REPEATER` | Art-Net→DMX512 gateway (full universe) | |
 | `STRIP` | Addressable LED strip with built-in effects | Uses `length`, `colorOrder`, `effects`, `pin`. |
+| `DMX_EFFECT` | Built-in effects rendered onto the DMX512 output | Uses `channel` (input: its value selects the effect, `0` = off), `effects`, `blackout`. Shares the REPEATER's DMX port; can't coexist with a REPEATER. |
 | `DISABLED` | No output | Unrecognized values map here. |
 
 ### 6.5 `info` object (output-only)
@@ -247,6 +255,7 @@ Populated fresh per request. Nested under `info` in `GET /config`; the **body** 
 | `strip_effects` | array | **Optional** (absent on builds without strip support, e.g. sonoff). Effect catalogue in registry order: `{value, id, name, params:[{key,label,min,max,default}]}`. `value` is the DMX effect-select value; `id` is the key used in `dmx[].effects`. The web UI renders effect settings from this. |
 | `strip_pins` | int[] | **Optional.** Allowed STRIP GPIOs where restricted (ESP8266: `[3,2,1]`). Omitted on the ESP32 family (see the per-chip ranges in the validation rules). |
 | `max_strips` | int | **Optional.** Max STRIP devices on this chip (ESP8266 1). Present with `strip_effects`. |
+| `dmx_effects` | array | **Optional** (absent on builds without a DMX port, e.g. sonoff). DMX_EFFECT catalogue, same shape as `strip_effects`. Its `value`s are numbered **independently** of strip effects and are equally permanent (never renumbered or reused). |
 
 ## 7. UI / UX specification (configuration SPA)
 
@@ -321,7 +330,7 @@ identical UX with any framework.
   | "Blackout on DMX signal loss" (checkbox) | `blackout` | all except DISABLED |
   | LED count (number 1–300, default 60) | `length` | STRIP |
   | Colour order (select RGB/RBG/GRB/GBR/BRG/BGR, default GRB) | `colorOrder` | STRIP |
-  | Effect settings (collapsible group) | `effects` | STRIP |
+  | Effect settings (collapsible group) | `effects` | STRIP, DMX_EFFECT |
 
   **STRIP rules.** `STRIP` appears in the Type select only when
   `info.strip_effects` is present. The GPIO pin is a `<select>` of
@@ -334,6 +343,13 @@ identical UX with any framework.
   (`min`/`max` from the descriptor, placeholder = `default`). On edit, only
   values that differ from the default are kept in `effects`; empty effect
   objects are dropped (and `effects` is omitted when empty).
+
+  **DMX_EFFECT rules.** `DMX_EFFECT` appears in the Type select only when
+  `info.dmx_effects` is present. Its channel field is labelled *"Input
+  channel"*; it has no GPIO/level fields. Its **Effect settings** group is the
+  same component as STRIP's, driven by `info.dmx_effects`. When the list holds
+  both a REPEATER and a DMX_EFFECT, a section warning says the firmware will
+  disable the DMX_EFFECT devices.
 
 **System** → three groups:
 
@@ -395,6 +411,16 @@ identical UX with any framework.
 
 > Append-only, newest first. One entry per contract-version bump. Tag each
 > `Compatible` or `Breaking`. See §4 for when an entry is required.
+
+### 2.2.0 — 2026-11-25 — `Compatible`
+
+- **New device type `DMX_EFFECT`** (built-in effects rendered onto the DMX512
+  output) in §6.4; its effect parameters reuse `dmx[].effects` (§6.3). Disabled
+  server-side when a REPEATER is configured; several may coexist.
+- New optional `info` key `dmx_effects` (§6.5), same shape as `strip_effects`,
+  with its own permanent value numbering (first effect: `blink` = 1).
+- STRIP rule (5) now also applies with a DMX_EFFECT configured (ESP8266 GPIO2).
+- SPA: DMX_EFFECT device card + REPEATER conflict warning (§7.3).
 
 ### 2.1.0 — 2026-11-24 — `Compatible`
 

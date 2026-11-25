@@ -31,6 +31,7 @@ A companion cross-platform mobile application - [ArtNetEsp Toolbox](https://gith
     - [SERVO](#servo)
     - [REPEATER](#repeater)
     - [STRIP](#strip)
+    - [DMX_EFFECT](#dmx_effect)
 - [Controls](#controls)
     - [Indicator LED](#indicator-led)
     - [Button](#button)
@@ -188,6 +189,24 @@ See **[docs/STRIP_EFFECTS.md](docs/STRIP_EFFECTS.md)** for the DMX value table, 
 	]
 ```
 
+### DMX_EFFECT
+
+Runs a built-in effect on the node's physical DMX512 output (the same DMX port and buffer the [REPEATER](#repeater) uses), so you can drive DMX fixtures without the console sending every channel. One DMX input channel selects the effect (`0` = off); each effect's settings, including which output channels it drives, live in the web UI. The first effect is **Blink** (value `1`), mainly for testing: it toggles one output channel (default `14`).
+
+You can have several DMX_EFFECT devices on one board, all sharing the DMX output. A DMX_EFFECT can't be used with a REPEATER on the same board: the REPEATER wins, and the DMX_EFFECT devices are disabled.
+
+See **[docs/DMX_EFFECTS.md](docs/DMX_EFFECTS.md)** for the DMX value table, every effect's settings and the rules.
+
+```json
+	"dmx": [
+		{
+			"channel": 1,
+			"type": "DMX_EFFECT",
+			"effects": { "blink": { "channel": 14, "periodMs": 1000 } }
+		}
+	]
+```
+
 ## Controls
 
 ### Indicator LED
@@ -321,7 +340,7 @@ Response example:
         // An array of virtual DMX devices (up to 4 on ESP8266 / 8 on ESP32)
         {
             "channel": 8, // DMX channel
-            "type": "DIMMER", // Device type - DIMMER | RELAY | SERVO | REPEATER
+            "type": "DIMMER", // Device type - DIMMER | RELAY | SERVO | REPEATER | STRIP | DMX_EFFECT
             "pin": 5, // Output pin
             "level": "HIGH", // Output pin 'active' level - LOW | HIGH
             "threshold": 127, // A level at such RELAY changes its state

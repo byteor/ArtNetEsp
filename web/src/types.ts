@@ -1,7 +1,14 @@
 // Mirrors the firmware config schema (src/config.{h,cpp}, src/core/configModel.h,
 // src/core/configCodec.h) and the GET /config / GET /status responses.
 
-export type DmxType = "BINARY" | "DIMMER" | "SERVO" | "REPEATER" | "STRIP" | "DISABLED";
+export type DmxType =
+  | "BINARY"
+  | "DIMMER"
+  | "SERVO"
+  | "REPEATER"
+  | "STRIP"
+  | "DMX_EFFECT"
+  | "DISABLED";
 
 export interface Info {
   id: string;
@@ -23,6 +30,9 @@ export interface Info {
   // Allowed strip GPIOs (ESP8266); absent = any valid GPIO.
   strip_pins?: number[];
   max_strips?: number;
+  // DMX_EFFECT discovery (absent on builds without a DMX port). Same shape as
+  // strip_effects; values are numbered independently of strip effects.
+  dmx_effects?: StripEffectInfo[];
 }
 
 export interface StripParamInfo {
@@ -54,6 +64,7 @@ export interface DeviceConfig {
   // STRIP only
   length?: number;
   colorOrder?: ColorOrder;
+  // STRIP and DMX_EFFECT: per-effect parameter overrides
   effects?: Record<string, Record<string, number>>;
 }
 

@@ -51,10 +51,17 @@ void test_strip_wire_string_round_trip(void)
     TEST_ASSERT_EQUAL(DmxType::Strip, fromWireString("STRIP"));
 }
 
+void test_dmx_effect_wire_string_round_trip(void)
+{
+    TEST_ASSERT_EQUAL_STRING("DMX_EFFECT", toWireString(DmxType::DmxEffect));
+    TEST_ASSERT_EQUAL(DmxType::DmxEffect, fromWireString("DMX_EFFECT"));
+}
+
 int main(int argc, char **argv)
 {
     UNITY_BEGIN();
     RUN_TEST(test_toWireString_relay_is_legacy_binary);
+    RUN_TEST(test_dmx_effect_wire_string_round_trip);
     RUN_TEST(test_toWireString_round_trip);
     RUN_TEST(test_fromWireString_accepts_legacy_binary);
     RUN_TEST(test_fromWireString_accepts_canonical_relay_alias);

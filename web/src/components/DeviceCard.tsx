@@ -19,10 +19,14 @@ interface Props {
 
 export function DeviceCard({ index, device, onChange, onRemove, info, stripLimitHit, reservedPins }: Props) {
   const stripFx = info?.strip_effects;
+  const dmxFx = info?.dmx_effects;
   const stripPins = info?.strip_pins;
-  const types: DmxType[] = stripFx
-    ? ["BINARY", "DIMMER", "SERVO", "REPEATER", "STRIP", "DISABLED"]
-    : TYPES;
+  const types: DmxType[] = [
+    ...TYPES.slice(0, -1),
+    ...(stripFx ? (["STRIP"] as DmxType[]) : []),
+    ...(dmxFx ? (["DMX_EFFECT"] as DmxType[]) : []),
+    "DISABLED",
+  ];
   const changeType = (nt: DmxType) => {
     if (nt === "STRIP") {
       const pin = stripPins?.length ? stripPins[0] : device.pin;
@@ -65,7 +69,7 @@ export function DeviceCard({ index, device, onChange, onRemove, info, stripLimit
           </select>
         </div>
         <div class="field">
-          <label>Start channel</label>
+          <label>{t === "DMX_EFFECT" ? "Input channel" : "Start channel"}</label>
           <input
             type="number"
             min={1}
@@ -193,6 +197,13 @@ export function DeviceCard({ index, device, onChange, onRemove, info, stripLimit
       {t === "STRIP" && stripFx && (
         <StripEffects
           effects={stripFx}
+          value={device.effects}
+          onChange={(v) => set("effects", v)}
+        />
+      )}
+      {t === "DMX_EFFECT" && dmxFx && (
+        <StripEffects
+          effects={dmxFx}
           value={device.effects}
           onChange={(v) => set("effects", v)}
         />

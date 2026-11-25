@@ -120,6 +120,19 @@ void test_validate_strips_gpio2_with_repeater_rejected_on_esp8266(void)
     TEST_ASSERT_EQUAL(static_cast<int>(DmxType::Strip), static_cast<int>(e[0].type));
 }
 
+void test_validate_strips_gpio2_with_dmx_effect_rejected_on_esp8266(void)
+{
+    // DMX_EFFECT drives the same ESPDMX UART1 (TX = GPIO2) as the repeater.
+    std::vector<DeviceConfig> d = {dev(DmxType::Strip, 2), dev(DmxType::DmxEffect, 0)};
+    TEST_ASSERT_EQUAL(1, core::strip::validateStrips(d, hwWith(16, 0), StripChip::Esp8266));
+    TEST_ASSERT_EQUAL(static_cast<int>(DmxType::Disabled), static_cast<int>(d[0].type));
+
+    // Its pin field is unused, so it never clashes with a strip's pin.
+    std::vector<DeviceConfig> e = {dev(DmxType::Strip, 3), dev(DmxType::DmxEffect, 3)};
+    TEST_ASSERT_EQUAL(0, core::strip::validateStrips(e, hwWith(16, 0), StripChip::Esp8266));
+    TEST_ASSERT_EQUAL(static_cast<int>(DmxType::Strip), static_cast<int>(e[0].type));
+}
+
 void test_validate_strips_s3_fifth_strip_rejected(void)
 {
     std::vector<DeviceConfig> d;
@@ -150,6 +163,7 @@ int main(int argc, char **argv)
     RUN_TEST(test_validate_strips_pin_equals_button_pin_rejected);
     RUN_TEST(test_validate_strips_pin_clashes_with_other_device_rejected);
     RUN_TEST(test_validate_strips_gpio2_with_repeater_rejected_on_esp8266);
+    RUN_TEST(test_validate_strips_gpio2_with_dmx_effect_rejected_on_esp8266);
     RUN_TEST(test_validate_strips_s3_fifth_strip_rejected);
     RUN_TEST(test_validate_strips_non_strip_untouched);
     return UNITY_END();
