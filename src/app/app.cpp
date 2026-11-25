@@ -90,7 +90,10 @@ void App::setup()
 
     LOG("Init WiFi...");
     connect.init(&server, &dnsServer, status.get());
-    connect.connect(config.host, config.hardware.wifiPowerSave);
+    // Keep polling the button while connect() blocks, so a long press can
+    // reset WiFi (-> setup portal) even while it's retrying the saved network.
+    connect.connect(config.host, config.hardware.wifiPowerSave, [this]()
+                    { button.check(); });
 
     if (config.host.length())
     {

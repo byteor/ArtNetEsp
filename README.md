@@ -215,12 +215,17 @@ TBD
 
 ## WiFi connection and Captive Portal
 
-On startup, if a known WiFi network is not available or WiFi was never successfully connected before, Captive Portal starts and
-is accessible via default IP address: [192.168.4.1](192.168.4.1)
+On startup the device tries its saved WiFi network for 10 seconds. What happens if that fails depends on the chip:
 
-If a known network comes back to life while the Captive Portal is active, the device will be automatically connected to it.
+- **No saved network** (first boot, or after a WiFi reset): the Captive Portal starts on both chips, reachable at [192.168.4.1](http://192.168.4.1).
+- **ESP8266 with a saved network:** the device **never** falls back to the Captive Portal - it keeps retrying the saved network until it comes back (e.g. a router still booting after a power cut), however long that takes. To get to the portal, reset WiFi: long-press the button (5 s by default), or `POST /reset-wifi` while the device is still online.
+- **ESP32 with a saved network:** the Captive Portal starts, and the device keeps retrying the saved network in the background at the same time. If the saved network comes back first, the device leaves the portal and reboots onto it.
 
-WiFi connection is constantly being checked every second. If connection is lost _after_ startup, the device keeps running - DMX devices, Art-Net, the web UI/API, etc. are unaffected - and a non-blocking reconnect to the last-known network is attempted every second in the background. The Captive Portal is **not** re-opened for a runtime disconnect; only a fresh boot without a working network falls back to the Captive Portal as described above.
+A WiFi reset (long press or `POST /reset-wifi`) erases the saved network and reboots into the Captive Portal. Credentials entered in the portal are only saved once the device has actually connected with them - a mistyped password reboots back into the portal instead of being remembered.
+
+The portal's network list is scanned once when the portal starts; tap the Rescan (↻) button to refresh it (phones may briefly drop off the setup network during a rescan, as the single radio leaves its channel to scan).
+
+WiFi connection is constantly being checked every second. If connection is lost _after_ startup, the device keeps running - DMX devices, Art-Net, the web UI/API, etc. are unaffected - and a non-blocking reconnect to the last-known network is attempted every second in the background. The Captive Portal is **not** re-opened for a runtime disconnect; only a fresh boot falls back to it, as described above.
 
 ## Web UI
 

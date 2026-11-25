@@ -233,7 +233,7 @@
             document.getElementById("showpw").addEventListener("click", toggle);
             document
                 .getElementById("rescan")
-                .addEventListener("click", () => location.reload());
+                .addEventListener("click", () => (location.href = "/scan"));
             ssid.addEventListener("change", () => {
                 const other = ssid.value === "__other__";
                 manual.style.display = other ? "block" : "none";
