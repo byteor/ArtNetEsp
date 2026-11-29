@@ -22,7 +22,10 @@ namespace dmxfx
 class DmxFxController
 {
 public:
-    explicit DmxFxController(std::vector<strip::StripParam> params) : _params(std::move(params)) {}
+    explicit DmxFxController(std::vector<strip::StripParam> params, uint32_t seed = 1)
+        : _params(std::move(params)), _rng(seed)
+    {
+    }
 
     void setValue(uint8_t v)
     {
@@ -79,7 +82,7 @@ public:
             _startMs = nowMs;
         }
         Tracking t(out, _touched);
-        _effect->render(nowMs - _startMs, t);
+        _effect->render(nowMs - _startMs, t, _rng);
     }
 
 private:
@@ -131,6 +134,7 @@ private:
     }
 
     std::vector<strip::StripParam> _params;
+    Rng _rng;
     std::unique_ptr<Effect> _effect;
     const EffectInfo *_active = nullptr;
     uint8_t _value = 0;

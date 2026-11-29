@@ -76,7 +76,11 @@ inline void dmxChannelToJson(const DeviceConfig &cfg, JsonObject obj)
         JsonObject effects = obj["effects"].to<JsonObject>();
         for (const strip::StripParam &p : cfg.effects)
         {
-            JsonObject e = effects[p.effect.c_str()].to<JsonObject>();
+            // Reuse the effect's object if an earlier param created it -
+            // to<JsonObject>() would replace it and drop those params.
+            JsonObject e = effects[p.effect.c_str()].as<JsonObject>();
+            if (e.isNull())
+                e = effects[p.effect.c_str()].to<JsonObject>();
             e[p.key.c_str()] = p.value;
         }
     }

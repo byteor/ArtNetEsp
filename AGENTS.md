@@ -108,7 +108,8 @@ src/
 │   ├── effect.h      # Effect interface (render(elapsedMs, DmxOut&)), DmxOut, EffectInfo; reuses
 │   │                  #   strip's ParamDesc/StripParam/resolveParams (shared `effects` config shape)
 │   ├── effectRegistry.h  # kEffects[] - register an effect here; DMX values permanent, own numbering
-│   ├── blinkEffect.h # Blink (DMX 1) - framework test effect, one output channel
+│   ├── blinkEffect.h # Blink (DMX 1) - framework test effect: blinks one channel, holds another
+│   ├── embersEffect.h # Embers (DMX 2) - campfire charcoal glow on an RGB + dimmer fixture
 │   ├── dmxFxController.h # DMX value -> active effect; tracks written channels, zeroes them on stop
 │   └── dmxFxRules.h  # validateDmxEffects(): a REPEATER disables every DMX_EFFECT
 ├── net/
@@ -159,7 +160,7 @@ test/
 ├── test_stripeffects/ # golden test (fire=1, spark=2, wonder=3, unique ids) + per-effect frame snapshots
 ├── test_stripcontroller/ # DMX value -> effect selection, restart/flip semantics
 ├── test_strippins/   # stripPins.h rules: per-chip pins, max strips, validateStrips()
-└── test_dmxfx/       # DMX effects: golden values (blink=1), blink timing, controller, REPEATER rule
+└── test_dmxfx/       # DMX effects: golden values (blink=1, embers=2), blink timing, controller, REPEATER rule
 
 web/                     # web-UI SOURCE (Vite + Preact + TS) - Gotcha #13. `npm run build`
 ├── src/                 #   emits the minified bundle into data/www/ (committed)
@@ -304,7 +305,7 @@ The default `tick()` blacks out the device (`set(channel, 0)`) if `frame()` hasn
 4. Extend the golden test in `test/test_stripeffects` to pin the new `value`/`id` and add a frame snapshot for it.
 5. Update `docs/STRIP_EFFECTS.md` (DMX value table, effect section, parameters) and the contract doc's `strip_effects` example if it lists values.
 
-**Adding a new DMX effect** — same plugin pattern, in `src/core/dmxfx/` (the SPA renders settings from `info.dmx_effects`): add a header with the effect class + `ParamDesc` table (copy `blinkEffect.h`; `render(elapsedMs, out)` is time-based and writes only its own channels via `out.set()` — the controller zeroes whatever it wrote when it stops), take the next free value in `src/core/dmxfx/effectRegistry.h` (numbered independently of strip effects, equally permanent), pin it in `test/test_dmxfx`, and update `docs/DMX_EFFECTS.md`.
+**Adding a new DMX effect** — same plugin pattern, in `src/core/dmxfx/` (the SPA renders settings from `info.dmx_effects`): add a header with the effect class + `ParamDesc` table (copy `blinkEffect.h`; `render(elapsedMs, out, rng)` is time-based, randomness only from the injected `rng`, and writes only its own channels via `out.set()` — the controller zeroes whatever it wrote when it stops), take the next free value in `src/core/dmxfx/effectRegistry.h` (numbered independently of strip effects, equally permanent), pin it in `test/test_dmxfx`, and update `docs/DMX_EFFECTS.md`.
 
 ## 7. Configuration System
 

@@ -17,6 +17,7 @@ namespace dmxfx
 
 using strip::MAX_EFFECT_PARAMS;
 using strip::ParamDesc;
+using strip::Rng;
 
 // Where an effect writes. channel is 1..512; out-of-range writes are ignored.
 class DmxOut
@@ -32,8 +33,9 @@ public:
     virtual ~Effect() = default;
     // Called periodically with the time since the effect started. Writes only
     // the channels the effect owns; time-based, so the render rate doesn't
-    // change the effect's timing.
-    virtual void render(uint32_t elapsedMs, DmxOut &out) = 0;
+    // change the effect's timing. rng is the controller's shared generator
+    // (seeded by the device), so effects stay deterministic under test.
+    virtual void render(uint32_t elapsedMs, DmxOut &out, Rng &rng) = 0;
 };
 
 using EffectFactory = std::unique_ptr<Effect> (*)(const int32_t *params);

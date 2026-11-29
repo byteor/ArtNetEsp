@@ -327,6 +327,28 @@ void test_strip_effects_non_int_skipped(void)
     TEST_ASSERT_TRUE(core::dmxChannelFromJson(a.as<JsonVariantConst>(), defaults).effects.empty());
 }
 
+void test_effects_several_params_per_effect_round_trip(void)
+{
+    // Regression: serializing used to replace the effect's object for each
+    // param, so only the last param of an effect survived a save.
+    core::DeviceConfig defaults;
+    JsonDocument in;
+    deserializeJson(in, R"({"type":"DMX_EFFECT","channel":1,"effects":{"embers":{"redChannel":15,"greenChannel":16,"blueChannel":17,"dimmerChannel":14},"blink":{"channel":20}}})");
+    core::DeviceConfig cfg = core::dmxChannelFromJson(in.as<JsonVariantConst>(), defaults);
+    TEST_ASSERT_EQUAL(5, cfg.effects.size());
+
+    JsonDocument out;
+    core::dmxChannelToJson(cfg, out.to<JsonObject>());
+    TEST_ASSERT_EQUAL(15, out["effects"]["embers"]["redChannel"].as<int>());
+    TEST_ASSERT_EQUAL(16, out["effects"]["embers"]["greenChannel"].as<int>());
+    TEST_ASSERT_EQUAL(17, out["effects"]["embers"]["blueChannel"].as<int>());
+    TEST_ASSERT_EQUAL(14, out["effects"]["embers"]["dimmerChannel"].as<int>());
+    TEST_ASSERT_EQUAL(20, out["effects"]["blink"]["channel"].as<int>());
+
+    core::DeviceConfig back = core::dmxChannelFromJson(out.as<JsonVariantConst>(), defaults);
+    TEST_ASSERT_EQUAL(5, back.effects.size());
+}
+
 void test_full_esp8266_config_fits_buffer(void)
 {
     JsonDocument doc;
@@ -389,6 +411,7 @@ int main(int argc, char **argv)
     RUN_TEST(test_strip_defaults_when_missing);
     RUN_TEST(test_strip_length_clamped);
     RUN_TEST(test_strip_effects_non_int_skipped);
+    RUN_TEST(test_effects_several_params_per_effect_round_trip);
     RUN_TEST(test_full_esp8266_config_fits_buffer);
     return UNITY_END();
 }

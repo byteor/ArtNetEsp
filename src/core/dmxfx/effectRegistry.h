@@ -7,6 +7,7 @@
 
 #include "blinkEffect.h"
 #include "effect.h"
+#include "embersEffect.h"
 
 namespace core
 {
@@ -15,6 +16,7 @@ namespace dmxfx
 
 inline const EffectInfo kEffects[] = {
     {1, "blink", "Blink", kBlinkParams, kBlinkParamCount, createBlink},
+    {2, "embers", "Embers", kEmbersParams, kEmbersParamCount, createEmbers},
 };
 
 inline const EffectInfo *effects() { return kEffects; }

@@ -41,7 +41,7 @@ protected:
 
 public:
     DmxEffectDevice(uint8_t universe, const art::DeviceConfig &cfg)
-        : dmx(DmxPort::instance()), controller(cfg.effects)
+        : dmx(DmxPort::instance()), controller(cfg.effects, micros())
     {
         this->universe = universe;
         this->channel = cfg.channel;

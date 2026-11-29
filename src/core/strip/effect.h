@@ -14,7 +14,7 @@ namespace core
 namespace strip
 {
 
-constexpr uint8_t MAX_EFFECT_PARAMS = 8;
+constexpr uint8_t MAX_EFFECT_PARAMS = 10;
 
 // All effect parameters are integers.
 struct ParamDesc
