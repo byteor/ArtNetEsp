@@ -22,32 +22,37 @@ void ArtnetService::init(int universe, const String &shortName, const String &lo
                                    {
                                        if (size < 2)
                                            return;
+                                       uint16_t n = size < sizeof(lastData) ? size : sizeof(lastData);
+                                       memcpy(lastData, data, n);
+                                       if (n < sizeof(lastData))
+                                           memset(lastData + n, 0, sizeof(lastData) - n);
+                                       lastFrameAt = millis();
+                                       received = true;
+                                       dispatch(devices, this->devicesCount, this->universe, data, size); });
+}
 
-                                       for (uint8_t k = 0; k < this->devicesCount; k++)
-                                       {
-                                           Device *device = devices[k];
-                                           if (!device)
-                                               continue;
-
-                                           // Slice the incoming frame down to this device's
-                                           // configured channel range. firstChannel() is
-                                           // 1-based DMX channel numbering; `start` is the
-                                           // matching 0-based offset into `data`. If
-                                           // firstChannel() == 0 (misconfigured), `start`
-                                           // underflows to a huge value, `start < size` is
-                                           // false, and `len` stays 0 - the device is
-                                           // skipped, same as before.
-                                           uint16_t start = device->firstChannel() - 1;
-                                           if (start >= size)
-                                               continue;
-
-                                           uint16_t available = size - start;
-                                           uint16_t len = device->channelCount() < available ? device->channelCount() : available;
-                                           if (len == 0)
-                                               continue;
-
-                                           device->onDmx(this->universe, data + start, len);
-                                       } });
+void ArtnetService::dispatch(Device **devices, uint8_t count, uint32_t universe, const uint8_t *data, uint16_t size,
+                             bool onlyBlackout)
+{
+    for (uint8_t k = 0; k < count; k++)
+    {
+        Device *device = devices[k];
+        if (!device || (onlyBlackout && !device->blackoutEnabled()))
+            continue;
+        // Slice the frame down to this device's configured channel range.
+        // firstChannel() is 1-based DMX channel numbering; `start` is the
+        // matching 0-based offset into `data`. If firstChannel() == 0
+        // (misconfigured), `start` underflows to a huge value, `start < size`
+        // is false, and the device is skipped.
+        uint16_t start = device->firstChannel() - 1;
+        if (start >= size)
+            continue;
+        uint16_t available = size - start;
+        uint16_t len = device->channelCount() < available ? device->channelCount() : available;
+        if (len == 0)
+            continue;
+        device->onDmx(universe, data + start, len);
+    }
 }
 
 void ArtnetService::loop()

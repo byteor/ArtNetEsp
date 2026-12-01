@@ -1,6 +1,6 @@
 # ArtNetEsp — REST API & UI Design Contract
 
-**Contract version: 2.2.0** · Last updated: 2026-11-25 · Applies to firmware 2026.2.x
+**Contract version: 2.3.0** · Last updated: 2026-11-29 · Applies to firmware 2026.2.x
 
 ## 1. Purpose & authority
 
@@ -105,8 +105,8 @@ Optional HTTP **Basic** auth, off by default, gated by `hw.authEnabled`
 
 | Route | Auth required when `authEnabled` |
 |---|---|
-| `POST /config`, `POST /reboot`, `POST /reset-wifi`, `/update` (OTA) | **Yes** |
-| `GET /config`, `GET /status`, `GET /heap`, static UI (`/`, `/app.js`, …) | No |
+| `POST /config`, `POST /reboot`, `POST /reset-wifi`, `POST /preset`, `/update` (OTA) | **Yes** |
+| `GET /config`, `GET /status`, `GET /heap`, `GET /preset`, `GET /dmx-input`, static UI (`/`, `/app.js`, …) | No |
 
 When required and missing/wrong, the server replies **`401`** with a
 `WWW-Authenticate` challenge. Same-origin browser `fetch` lets the browser handle
@@ -122,6 +122,9 @@ the challenge; an API client should send an `Authorization: Basic …` header.
 | POST | `/reboot` | yes | `200` `{"reboot":"OK"}` | Device restarts ~200 ms after replying. |
 | POST | `/reset-wifi` | yes | `200` `{"reset":"OK"}` | Clears saved WiFi and reboots into the captive portal. |
 | GET | `/heap` | no | `200` `text/plain` | Free-heap bytes as a decimal string. |
+| GET | `/preset` | no | `200` JSON | The default DMX preset (§5.6), `{}` when none. |
+| POST | `/preset` | yes | **`202`** `{"status":"pending"}` | Replaces the whole preset (`{}` clears it); validated synchronously, applied + persisted on the next main-loop iteration, **live (no reboot)**. `400 {"error":"<reason>"}` if invalid. |
+| GET | `/dmx-input` | no | `200` JSON | Last Art-Net frame received on the node's universe: `{"received": bool, "age_ms": int, "values": {"<channel>": <value>}}` (non-zero channels only; `received:false` + empty `values` before the first frame). For "capture as preset". |
 | any | `/update` | yes* | ElegantOTA UI/API | **Present only when `info.ota === true`** (compiled out via `DISABLE_OTA` on sonoff builds). *Auth-gated only when `authEnabled`. |
 
 ### 5.4 `POST /config` semantics (read carefully)
@@ -151,6 +154,29 @@ the challenge; an API client should send an `Authorization: Basic …` header.
 | `401` | (challenge) | Auth required/failed on a mutating route. |
 | `404` | `Not found` | Unknown route. |
 | `413` | `{"error":"update too large"}` | `POST /config` body exceeded `CONFIG_BUFFER_SIZE`. |
+| `400` | `{"error":"<reason>"}` | `POST /preset` body invalid (§5.6). |
+
+### 5.6 Default DMX preset
+
+A sparse map of DMX channel → value that the device feeds to its devices **as if
+a console had sent it** whenever no Art-Net is coming in. Stored separately from
+the config (`/config/preset.json`), so it has its own endpoints and never needs a
+reboot.
+
+- **Format:** a JSON object `{"<channel>": <value>, ...}`, e.g. `{"1": 33, "2": 11}`.
+  Keys are decimal channel numbers `"1"`–`"512"` (digits only, no leading zeros);
+  values are integers `0`–`255`. Channels not listed are `0`. `{}` = no preset.
+  Any invalid entry rejects the whole body with `400` (the stored preset is kept).
+  `GET /preset` returns the listed channels in ascending order.
+- **When it applies:** while a preset exists and Art-Net is silent — from boot
+  until the first Art-Net frame on the node's universe (including while WiFi is
+  still connecting or the setup portal is up), and again after **5 s** without a
+  frame. The next frame hands control back to the console immediately.
+- **Which devices:** before the first frame since boot, every device. After a
+  console has been heard, only devices with `blackout: true` get the preset (it
+  replaces their blackout); devices with `blackout: false` keep holding their
+  last value. With no preset, blackout behaves exactly as before.
+- **Live changes:** a preset saved or cleared while it's active is re-sent at once.
 
 ## 6. Config JSON schema
 
@@ -255,6 +281,8 @@ Populated fresh per request. Nested under `info` in `GET /config`; the **body** 
 | `strip_effects` | array | **Optional** (absent on builds without strip support, e.g. sonoff). Effect catalogue in registry order: `{value, id, name, params:[{key,label,min,max,default}]}`. `value` is the DMX effect-select value; `id` is the key used in `dmx[].effects`. The web UI renders effect settings from this. |
 | `strip_pins` | int[] | **Optional.** Allowed STRIP GPIOs where restricted (ESP8266: `[3,2,1]`). Omitted on the ESP32 family (see the per-chip ranges in the validation rules). |
 | `max_strips` | int | **Optional.** Max STRIP devices on this chip (ESP8266 1). Present with `strip_effects`. |
+| `preset_channels` | int | **Optional** (firmware with preset support). Number of channels in the default DMX preset (§5.6); `0` = none. |
+| `preset_active` | bool | **Optional.** `true` while the default preset is driving the devices (no Art-Net). |
 | `dmx_effects` | array | **Optional** (absent on builds without a DMX port, e.g. sonoff). DMX_EFFECT catalogue, same shape as `strip_effects`. Its `value`s are numbered **independently** of strip effects and are equally permanent (never renumbered or reused). |
 
 ## 7. UI / UX specification (configuration SPA)
@@ -272,8 +300,8 @@ identical UX with any framework.
    **`<host>.local` as a hyperlink** to `http://<host>.local/` (a muted "—" when
    `host` is empty). No version or "Configuration" text here.
 3. **Status line**: `Up <uptime> · <KB> free[ · <rssi> dBm]` (rssi omitted if 0).
-4. **Tabs**: `General` · `Devices` · `System`. A tab shows a small **dot**
-   when that section has unsaved edits.
+4. **Tabs**: `General` · `Devices` · `Preset` · `System`. A tab shows a small
+   **dot** when that section has unsaved edits (not tracked for `Preset`).
 5. **Active section body** (per §7.3).
 6. **Footer**: three tiles — `info.id`/chip, `info.ssid`/"Network",
    `info.version`/"Firmware".
@@ -351,6 +379,29 @@ identical UX with any framework.
   both a REPEATER and a DMX_EFFECT, a section warning says the firmware will
   disable the DMX_EFFECT devices.
 
+**Preset** → `GET`/`POST /preset` (§5.6), independent of the config `draft`
+
+- Loads `GET /preset` on mount; the section stays mounted (hidden) across tab
+  switches so unsaved rows survive. Load error → warning (*"This firmware may not
+  support presets"*) + **Retry**.
+- Hint explains when the preset applies (power-on until the first packet, also
+  while WiFi is down, and after 5 s of silence; unlisted channels 0; devices with
+  blackout off keep their last value once a console was heard; no reboot).
+- Status line: *"No preset saved — devices black out on DMX silence as usual."* /
+  *"Active now: no Art-Net is coming in."* (`info.preset_active`) / *"Standing by:
+  live Art-Net is in control."*
+- Rows of **DMX channel** (1–512) + **Value (0–255)** + remove ✕, sorted by
+  channel on load. Client-side validation (range, integers, no duplicate
+  channels) shows the first error and disables Save.
+- **+ Add channel** (next channel after the highest listed) and **Capture current
+  input** (`GET /dmx-input` → replaces the rows with the last frame's non-zero
+  channels, toast *"Captured N non-zero channels — review, then Save"*; toast
+  error when `received` is false). Capture doesn't save by itself.
+- **Save preset** (*"Save preset"*/*"Saved"*) → `POST /preset` with all rows, then
+  re-`GET /preset`; toast *"Preset saved"* or the server's `error` text.
+  **Clear preset** (danger confirm modal *"Clear the default preset?"*) →
+  `POST /preset {}`; toast *"Preset cleared"*.
+
 **System** → three groups:
 
 - **Firmware** (only when `info.ota === true`): an **"Open firmware updater"**
@@ -388,6 +439,7 @@ identical UX with any framework.
 | Concern | Files |
 |---|---|
 | REST endpoints, auth, `info` | `src/net/webApi.cpp` |
+| Default preset (format, when it applies, storage) | `src/core/dmxPreset.h`, `src/core/presetFallback.h`, `src/presetStore.{h,cpp}`, `src/app/app.cpp` (`serviceDevices`) |
 | Config envelope (load/save/update/stage) | `src/config.cpp`, `src/config.h` |
 | Config model + JSON codec | `src/core/configModel.h`, `src/core/configCodec.h` |
 | Device-type enum + wire strings | `src/core/dmxTypes.h` |
@@ -411,6 +463,14 @@ identical UX with any framework.
 
 > Append-only, newest first. One entry per contract-version bump. Tag each
 > `Compatible` or `Breaking`. See §4 for when an entry is required.
+
+### 2.3.0 — 2026-11-29 — `Compatible`
+
+- **Default DMX preset** (§5.6): new endpoints `GET /preset`, `POST /preset`
+  (auth-gated, `202`/`400`, live, no reboot) and `GET /dmx-input`; new optional
+  `info` keys `preset_channels`, `preset_active` (§6.5). With no preset saved,
+  behaviour is unchanged.
+- SPA: new `Preset` tab (§7.1, §7.3).
 
 ### 2.2.0 — 2026-11-25 — `Compatible`
 

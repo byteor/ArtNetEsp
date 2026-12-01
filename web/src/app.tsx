@@ -9,8 +9,9 @@ import { GeneralSection } from "./components/GeneralSection";
 import { DevicesSection } from "./components/DevicesSection";
 import { AdvancedSection } from "./components/AdvancedSection";
 import { Actions } from "./components/Actions";
+import { PresetSection } from "./components/PresetSection";
 
-const TABS = ["General", "Devices", "System"];
+const TABS = ["General", "Devices", "Preset", "System"];
 const eq = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export function App() {
@@ -130,6 +131,7 @@ export function App() {
     General: draft.host !== saved.host || draft.universe !== saved.universe,
     Devices: !eq(draft.dmx, saved.dmx),
     System: !eq(draft.hw, saved.hw),
+    Preset: false, // saved on its own endpoint; PresetSection tracks its own edits
   };
   const base = { draft, patch, save, busy };
 
@@ -151,6 +153,10 @@ export function App() {
       <div class="body">
         {tab === "General" && <GeneralSection {...base} dirty={dirty.General} />}
         {tab === "Devices" && <DevicesSection {...base} dirty={dirty.Devices} />}
+        {/* Kept mounted (hidden) so unsaved preset edits survive tab switches. */}
+        <div style={tab === "Preset" ? "" : "display:none"}>
+          <PresetSection info={info} notify={notify} />
+        </div>
         {tab === "System" && (
           <>
             <AdvancedSection

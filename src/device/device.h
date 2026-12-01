@@ -14,6 +14,7 @@ protected:
     bool silenceLogged = false;    // B20: log "DMX timeout" once per silence period, not every 5s
     bool manualOverride = false;   // B20: set by flip(); suspends the silence blackout until the next real frame()
     bool blackoutOnSilence = true; // Phase 5 item 5: policy hook for tick()'s set(channel,0) on silence; wired to config by item 9
+    bool presetOnSilence = false;  // a default DMX preset exists: App sends it on silence instead of this blackout
 
 public:
     virtual ~Device() = default;
@@ -36,7 +37,7 @@ public:
             // Reset lastChange (not silenceLogged) so this repeats every
             // DMX_SILENCE_TIMEOUT without re-logging until a real frame arrives.
             frame();
-            if (!manualOverride && blackoutOnSilence)
+            if (!manualOverride && blackoutOnSilence && !presetOnSilence)
                 set(channel, 0);
         }
     }
@@ -74,6 +75,13 @@ public:
     virtual uint16_t firstChannel() { return channel; }
     virtual uint16_t channelCount() = 0;
     void setBlackout(bool enabled) { blackoutOnSilence = enabled; }
+    bool blackoutEnabled() const { return blackoutOnSilence; }
+    // While a default preset exists, App applies it on DMX silence (to
+    // devices with blackout enabled) and tick() skips its own blackout.
+    void setPresetOnSilence(bool enabled) { presetOnSilence = enabled; }
+    // false = don't tick() until WiFi is up (App ticks devices while connect()
+    // is still waiting, so the default preset works offline).
+    virtual bool tickBeforeNetwork() { return true; }
 };
 
 #endif // DEVICE_H

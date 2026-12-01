@@ -1,4 +1,4 @@
-import type { FullConfig, Info, ConfigPatch } from "./types";
+import type { FullConfig, Info, ConfigPatch, DmxPreset, DmxInput } from "./types";
 
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
 
@@ -10,6 +10,29 @@ async function jsonGet<T>(path: string): Promise<T> {
 
 export const getConfig = () => jsonGet<FullConfig>("/config");
 export const getStatus = () => jsonGet<Info>("/status");
+export const getPreset = () => jsonGet<DmxPreset>("/preset");
+export const getDmxInput = () => jsonGet<DmxInput>("/dmx-input");
+
+/**
+ * Replace the default DMX preset ({} clears it). The firmware validates it,
+ * stages it (HTTP 202) and applies it on its next loop() - no reboot - so we
+ * wait briefly and re-GET /preset to return what was saved.
+ */
+export async function savePreset(preset: DmxPreset): Promise<DmxPreset> {
+  const r = await fetch("/preset", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(preset),
+  });
+  if (r.status === 401) throw new Error("Unauthorized — HTTP auth is enabled");
+  if (r.status === 400) {
+    const body = (await r.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? "Invalid preset");
+  }
+  if (!r.ok && r.status !== 202) throw new Error(`Save failed (HTTP ${r.status})`);
+  await sleep(300);
+  return getPreset();
+}
 
 /**
  * POST a section-scoped config patch. The firmware stages it (HTTP 202) and

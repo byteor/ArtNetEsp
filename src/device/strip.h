@@ -40,6 +40,10 @@ public:
     void set(uint16_t ch, uint8_t data) override;
     void tick() override;
     uint16_t channelCount() override { return 1; }
+    // NeoPixelBus output (ESP8266 DMA) must not start while WiFi is coming
+    // up (heap corruption -> boot loop, see start()). set() still works, so
+    // a default preset value is picked up and shown once WiFi is up.
+    bool tickBeforeNetwork() override { return false; }
 };
 
 #endif // STRIP_H

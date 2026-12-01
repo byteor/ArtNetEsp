@@ -40,6 +40,7 @@ A companion cross-platform mobile application - [ArtNetEsp Toolbox](https://gith
 - [Web UI](#web-ui)
     - [Architecture](#architecture)
     - [Building and uploading](#building-and-uploading)
+- [Default DMX preset](#default-dmx-preset)
 - [REST API](#rest-api)
     - [GET /config](#get-config)
     - [GET /status](#get-status)
@@ -47,6 +48,8 @@ A companion cross-platform mobile application - [ArtNetEsp Toolbox](https://gith
     - [POST /reboot](#post-reboot)
     - [POST /reset-wifi](#post-reset-wifi)
     - [GET /heap](#get-heap)
+    - [GET /preset, POST /preset](#get-preset-post-preset)
+    - [GET /dmx-input](#get-dmx-input)
 - [OTA](#ota)
 - [Upgrading](#upgrading)
 - [TODO List](#todo)
@@ -206,6 +209,23 @@ See **[docs/DMX_EFFECTS.md](docs/DMX_EFFECTS.md)** for the DMX value table, ever
 		}
 	]
 ```
+
+## Default DMX preset
+
+A **default preset** is a set of DMX values the node uses whenever no Art-Net is coming in: WiFi is down or off, or no console is on the network. The devices get those values **as if a console had sent them**, so a relay can switch on, a dimmer can sit at half, a DMX_EFFECT can start an effect, or a REPEATER can put a fixed look on the DMX line.
+
+- It's active from power-on until the first Art-Net packet arrives (including while WiFi is still connecting), and again after **5 s** without Art-Net. The console takes over again with its next packet.
+- Channels not in the preset are 0.
+- Before any console has been heard, every device gets the preset. After that, it replaces the blackout of devices with **blackout** enabled; devices with blackout turned off keep holding their last value.
+- With no preset saved, nothing changes: devices black out on DMX silence as before.
+
+Edit it on the web UI's **Preset** tab (which can also capture the console's current output), or with `POST /preset`. The format is a JSON object mapping DMX channel to value:
+
+```json
+{ "1": 33, "2": 11 }
+```
+
+It's saved on the device (`/config/preset.json`) and takes effect immediately, without a reboot. Note: `pio run -t uploadfs` replaces the whole filesystem, so it erases the preset along with the config.
 
 ## Controls
 
@@ -423,7 +443,7 @@ with HTTP `202 Accepted`. Use `GET /config` afterward to confirm the new values 
 
 ### HTTP basic-auth
 
-Set `hw.authEnabled: true` (with `hw.authUser`/`hw.authPass`) via `POST /config` (then `POST /reboot`) to require HTTP basic-auth for `POST /config`, `POST /reboot`, `POST /reset-wifi` and OTA `/update`. `GET /config`, `GET /status`, `GET /heap` and the static web UI (`/`) remain unauthenticated. Off by default - existing configs are unaffected.
+Set `hw.authEnabled: true` (with `hw.authUser`/`hw.authPass`) via `POST /config` (then `POST /reboot`) to require HTTP basic-auth for `POST /config`, `POST /reboot`, `POST /reset-wifi`, `POST /preset` and OTA `/update`. `GET /config`, `GET /status`, `GET /heap`, `GET /preset`, `GET /dmx-input` and the static web UI (`/`) remain unauthenticated. Off by default - existing configs are unaffected.
 
 ### POST /reboot
 
@@ -436,6 +456,18 @@ Resets WiFi settings and reboots
 ### GET /heap
 
 Returns the heap size
+
+### GET /preset, POST /preset
+
+`GET /preset` returns the [default DMX preset](#default-dmx-preset) as `{"<channel>": <value>, ...}` (`{}` when there is none). `POST /preset` replaces the whole preset with the posted object (`{}` clears it). Channels must be `"1"`-`"512"` and values integers `0`-`255`; an invalid entry rejects the whole request with `400 {"error": "..."}`. A valid request returns `202 {"status":"pending"}` and is applied within a moment, without a reboot. `GET /status` reports `preset_channels` (how many channels are saved) and `preset_active` (whether the preset is driving the devices right now).
+
+```bash
+curl -X POST -H 'Content-Type: application/json' -d '{"1": 33, "2": 11}' http://<device>/preset
+```
+
+### GET /dmx-input
+
+The last Art-Net frame received on the node's universe: `{"received": true, "age_ms": 120, "values": {"1": 33, "2": 11}}`, listing non-zero channels only. `received` is `false` until the first frame since boot. The web UI uses it to capture the console's current output as the preset.
 
 ## OTA
 

@@ -33,6 +33,21 @@ export interface Info {
   // DMX_EFFECT discovery (absent on builds without a DMX port). Same shape as
   // strip_effects; values are numbered independently of strip effects.
   dmx_effects?: StripEffectInfo[];
+  // Default DMX preset (GET/POST /preset): number of channels saved, and
+  // whether it's driving the devices right now (no Art-Net). Optional for
+  // older firmware without preset support.
+  preset_channels?: number;
+  preset_active?: boolean;
+}
+
+/** Default DMX preset: DMX channel ("1".."512") -> value (0..255). */
+export type DmxPreset = Record<string, number>;
+
+/** GET /dmx-input: the last Art-Net frame received (non-zero channels). */
+export interface DmxInput {
+  received: boolean;
+  age_ms: number;
+  values: DmxPreset;
 }
 
 export interface StripParamInfo {

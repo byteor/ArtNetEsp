@@ -47,6 +47,14 @@ static void effectsToJson(JsonArray fx, const Info *list, size_t count)
 namespace
 {
 Ticker apiTicker;
+PresetStore *presetStore = nullptr; // set in setup(), for fillInfo()
+
+void sendJson(AsyncWebServerRequest *request, int code, JsonDocument &doc)
+{
+    String json;
+    serializeJson(doc, json);
+    request->send(request->beginResponse(code, "application/json", json));
+}
 
 void restart()
 {
@@ -119,6 +127,11 @@ void fillInfo(JsonObject info)
     info["ssid"] = WiFi.SSID();
     info["rssi"] = WiFi.RSSI();
     info["uptime"] = millis();
+    if (presetStore)
+    {
+        info["preset_channels"] = presetStore->size();
+        info["preset_active"] = presetStore->active();
+    }
     info["free_heap"] = ESP.getFreeHeap();
 #if FEATURE_DMX_PORT
     // Additive (contract 2.0.0): DmxPort writes dropped on mutex timeout -
@@ -154,8 +167,10 @@ void fillInfo(JsonObject info)
 }
 } // namespace
 
-void setup(AsyncWebServer *server, art::Config &config, Connect *connect)
+void setup(AsyncWebServer *server, art::Config &config, Connect *connect, PresetStore &preset, ArtnetService &artnet)
 {
+    presetStore = &preset;
+
     // Runs before every handler on this server - including ElegantOTA's
     // /update, which app.cpp registered on the same server instance.
     server->addMiddleware([&config](AsyncWebServerRequest *request, ArMiddlewareNext next)
@@ -246,10 +261,59 @@ void setup(AsyncWebServer *server, art::Config &config, Connect *connect)
         request->send(response);
         apiTicker.once_ms(200, disconnectAndRestart, connect); });
 
+    // GET /preset: the default DMX preset, {"<channel>": value, ...} ({} = none).
+    server->on("/preset", HTTP_GET, [&preset](AsyncWebServerRequest *request)
+               {
+        LOG("GET /preset");
+        JsonDocument doc;
+        preset.toJson(doc.to<JsonObject>());
+        sendJson(request, 200, doc); });
+
+    // POST /preset: replace the whole preset ({} clears it). Validated here,
+    // applied + saved on the main loop (like POST /config); takes effect
+    // without a reboot. 202 {"status":"pending"} / 400 {"error": "..."}.
+    AsyncCallbackJsonWebHandler *presetHandler = new AsyncCallbackJsonWebHandler("/preset", [&](AsyncWebServerRequest *request, const JsonVariant &json)
+                                                                                 {
+        LOG("POST /preset");
+        if (!checkAuth(request, config))
+            return;
+        std::string err;
+        JsonDocument doc;
+        if (preset.stage(json, err))
+        {
+            doc["status"] = "pending";
+            sendJson(request, 202, doc);
+        }
+        else
+        {
+            doc["error"] = err.c_str();
+            sendJson(request, 400, doc);
+        } });
+
+    // GET /dmx-input: the last Art-Net frame received on the node's universe
+    // (non-zero channels only), for the web UI's "capture as preset".
+    server->on("/dmx-input", HTTP_GET, [&artnet](AsyncWebServerRequest *request)
+               {
+        LOG("GET /dmx-input");
+        JsonDocument doc;
+        doc["received"] = artnet.hasReceived();
+        doc["age_ms"] = artnet.hasReceived() ? millis() - artnet.lastFrameMs() : 0;
+        JsonObject values = doc["values"].to<JsonObject>();
+        const uint8_t *frame = artnet.lastFrame();
+        char key[4];
+        for (uint16_t i = 0; i < 512; i++)
+            if (frame[i])
+            {
+                snprintf(key, sizeof(key), "%u", static_cast<unsigned>(i + 1));
+                values[key] = frame[i];
+            }
+        sendJson(request, 200, doc); });
+
     server->onNotFound([](AsyncWebServerRequest *request)
                        { request->send(404, "text/plain", "Not found"); });
 
     server->addHandler(handler);
+    server->addHandler(presetHandler);
 }
 
 } // namespace webApi

@@ -63,7 +63,7 @@ DEVICE=http://<host>.local npm run dev     # live dev w/ HMR, REST proxied to a 
 
 9. **`.vscode/` and `.pio/` are gitignored but exist locally** with PlatformIO-generated content (build cache, IDE IntelliSense config). Don't be alarmed they're "untracked", and don't try to add or clean them up.
 
-10. **Default DMX-silence blackout**: `Device::handle()` (`device.h`) calls `set(channel, 0)` if no `frame()` has arrived in `DMX_SILENCE_TIMEOUT` (5000ms). This is shared by all five device types. README's TODO lists "make blackout on DMX timeout optional" — if you implement that, it's a base-class change affecting everything.
+10. **Default DMX-silence blackout**: `Device::handle()` (`device.h`) calls `set(channel, 0)` if no `frame()` has arrived in `DMX_SILENCE_TIMEOUT` (5000ms). This is shared by all device types. Two things suppress it: the per-device `"blackout": false` flag, and a saved **default DMX preset** (`Device::setPresetOnSilence`, set by `App`) — then `App::serviceDevices()` sends the preset on silence instead (see §5 "Default DMX preset").
 
 11. **Multi-device configs are lightly tested.** README itself says running multiple DMX devices "wasn't properly tested other than 3 DIMMER channels on ESP8266". Be extra careful with assumptions about concurrent device behavior, especially an ESP32 repeater (core-1 task) running alongside other device types.
 
@@ -78,6 +78,8 @@ src/
 ├── main.cpp          # 14 lines: App app; app.setup(); app.loop();
 ├── config.h/.cpp     # art::Config - JSON load/save (LittleFS via ESP_FS), DeviceConfig/
 │                      #   HardwareConfig structs; DmxType is an alias for core::DmxType
+├── presetStore.h/.cpp # PresetStore - default DMX preset (/config/preset.json): load, stage (web
+│                      #   context) + applyPending (main loop), like Config's B11 staging - see §5
 ├── connect.h/.cpp    # Connect - WiFi + in-house captive portal (192.168.4.1) serving
 │                      #   data/www/portal.html (placeholder-substituted in portalPage()) +
 │                      #   /style.css from LittleFS; non-blocking reconnect every 1s; reset()
@@ -94,6 +96,8 @@ src/
 │   ├── dmxTypes.h    # enum class DmxType, toWireString/fromWireString, DMX_CHANNELS/DMX_PACKET_SIZE
 │   ├── dimmerLogic.h # DimmerLogic - PWM dimmer/strobe timing state machine (used by PwmDimmer)
 │   ├── configModel.h # DeviceConfig/HardwareConfig PODs (aliased as art:: in config.h) - header-only
+│   ├── dmxPreset.h   # DmxPreset - default preset {"<ch>": value} parse/validate/serialize, 512-ch frame
+│   ├── presetFallback.h # PresetFallback - when the preset applies (boot until 1st frame, 5 s silence)
 │   └── configCodec.h # inline ArduinoJson <-> configModel.h conversions (dmxChannelToJson/FromJson,
 │                      #   hardwareToJson/FromJson) - header-only (Phase 5
 │                      #   binding rule: [env:native] doesn't compile src/*.cpp, so no configCodec.cpp)
@@ -116,7 +120,7 @@ src/
 │   ├── artnetService.h/.cpp  # ArtnetService - Art-Net UDP receive; single-path slice dispatch
 │   │                  #   to device->onDmx(universe, slice) - see §5
 │   └── webApi.h/.cpp  # REST API (replaces the old top-level api.h): GET/POST /config, GET /status,
-│                      #   POST /reboot, POST /reset-wifi, GET /heap - see §7
+│                      #   POST /reboot, POST /reset-wifi, GET /heap, GET/POST /preset, GET /dmx-input - see §7
 ├── platform/
 │   ├── filesystem.h  # ESP_FS - unified LittleFS (ESP8266) / LittleFS (ESP32, since R2) wrapper
 │   ├── pwm.h/.cpp    # Pwm::init/write - LEDC on ESP32, analogWrite on ESP8266
@@ -160,7 +164,8 @@ test/
 ├── test_stripeffects/ # golden test (fire=1, spark=2, wonder=3, unique ids) + per-effect frame snapshots
 ├── test_stripcontroller/ # DMX value -> effect selection, restart/flip semantics
 ├── test_strippins/   # stripPins.h rules: per-chip pins, max strips, validateStrips()
-└── test_dmxfx/       # DMX effects: golden values (blink=1, embers=2), blink timing, controller, REPEATER rule
+├── test_dmxfx/       # DMX effects: golden values (blink=1, embers=2), blink timing, controller, REPEATER rule
+└── test_dmxpreset/   # default preset: parse/validate/serialize, PresetFallback timing
 
 web/                     # web-UI SOURCE (Vite + Preact + TS) - Gotcha #13. `npm run build`
 ├── src/                 #   emits the minified bundle into data/www/ (committed)
@@ -168,7 +173,7 @@ web/                     # web-UI SOURCE (Vite + Preact + TS) - Gotcha #13. `npm
 │   ├── api.ts           # typed REST wrappers (getConfig/saveSection/reboot/resetWifi)
 │   ├── types.ts         # TS mirror of the config schema
 │   └── components/      # Header, GeneralSection, DevicesSection, WifiSection,
-│                        #   AdvancedSection, Actions, ConfirmModal, Toast, Tabs,
+│                        #   AdvancedSection, PresetSection, Actions, ConfirmModal, Toast, Tabs,
 │                        #   StripEffects (effect settings rendered from info.strip_effects)
 ├── public/              # portal.html + style.css (shared design; copied then minified)
 ├── scripts/build-static.mjs  # minifies portal.html (placeholders kept) + style.css
@@ -244,7 +249,7 @@ void App::loop() {
   config.applyPendingUpdate();      // apply any config staged by POST /config (B11)
   button.check();
   artnet.loop();                    // parses incoming Art-Net UDP
-  for (...) devices[i]->tick();
+  serviceDevices(true);             // default preset on silence + devices[i]->tick()
   ElegantOTA.loop();
   connect.loop();                   // non-blocking WiFi reconnect check every 1s
   platform::mdnsLoop();             // MDNS.update() on ESP8266; no-op on ESP32
@@ -252,7 +257,9 @@ void App::loop() {
 }
 ```
 
-**Art-Net dispatch** (`src/net/artnetService.cpp`, `ArtnetService::init`'s `subscribeArtDmxUniverse` lambda): for each configured device, the incoming frame is sliced to that device's channel range — `start = device->firstChannel() - 1`, `len = min(device->channelCount(), size - start)` — and `device->onDmx(universe, data + start, len)` is called once with that slice (skipped if `start >= size` or `len == 0`). `Device::onDmx`'s default implementation (§6) does the change-detect `get()`/`set()` loop relative to `firstChannel()`; `DmxRepeater` overrides `onDmx` directly for a bulk `writeFrame`.
+**Default DMX preset** (`src/core/dmxPreset.h`, `src/core/presetFallback.h`, `src/presetStore.{h,cpp}`, `App::serviceDevices()`): a sparse channel→value map (`GET/POST /preset`, stored in `/config/preset.json`, applied live) sent to the devices through the same `ArtnetService::dispatch()` path as a real frame, whenever Art-Net is silent: from boot until the first frame and after `DMX_SILENCE_TIMEOUT`. Before the first frame every device gets it; afterwards only devices with `blackout` enabled (the preset replaces their blackout). **`serviceDevices()` also runs from `connect.connect()`'s idle callback**, so devices tick and the preset applies while WiFi is still connecting or the portal is up — `Device::tickBeforeNetwork()` returns `false` for `LedStrip`, whose NeoPixelBus DMA must not start during WiFi bring-up (it still receives `set()`).
+
+**Art-Net dispatch** (`src/net/artnetService.cpp`, `ArtnetService::dispatch`, called from the `subscribeArtDmxUniverse` lambda): for each configured device, the incoming frame is sliced to that device's channel range — `start = device->firstChannel() - 1`, `len = min(device->channelCount(), size - start)` — and `device->onDmx(universe, data + start, len)` is called once with that slice (skipped if `start >= size` or `len == 0`). `Device::onDmx`'s default implementation (§6) does the change-detect `get()`/`set()` loop relative to `firstChannel()`; `DmxRepeater` overrides `onDmx` directly for a bulk `writeFrame`.
 
 **ESP32 core-1 DMX repeater task** (only spun up when a `Repeater` device is configured): `DmxPort::init()` (`dmx32.cpp`) creates a FreeRTOS task pinned to core 1 that continuously transmits the 512-channel DMX buffer via `esp_dmx` every ~40ms. `DmxRepeater::onDmx()` writes incoming Art-Net data into that buffer via `DmxPort::write()`, which is mutex-protected against the sender task. Core 0 keeps running everything else (WiFi, Art-Net receive, web server, main loop). See Gotcha #5 for the concurrency rules.
 
@@ -317,8 +324,8 @@ The default `tick()` blacks out the device (`set(channel, 0)`) if `frame()` hasn
 - `HardwareConfig` (`hw`) has additive `bool authEnabled = false`, `std::string authUser`, `std::string authPass` fields (R5 compat: configs without these keys parse with auth disabled) — see "HTTP basic-auth" below.
 - `HardwareConfig` (`hw`) also has an additive `bool wifiPowerSave = false` field: `false` (default, incl. configs predating the key) disables WiFi modem-sleep so the radio stays awake, cutting Art-Net receive latency/jitter (the dominant factor in keeping multiple WiFi nodes in sync) at ~20-40mA extra; `true` re-enables modem sleep. `Connect::applyPowerSave()` (`connect.cpp`) applies it on every (re)connect via `WiFi.setSleep()` (ESP32) / `WiFi.setSleepMode()` (ESP8266); `App::setup()` passes it as the 2nd arg of `connect.connect(host, wifiPowerSave)`. Takes effect on reboot (the UI's reboot banner covers it).
 - `POST /config` (B11): the async-context handler only `stageUpdate()`s the raw JSON and returns `202 {"status":"pending"}` immediately; `App::loop()`'s `config.applyPendingUpdate()` does the actual `update()`/`save()` on the main task on the next iteration. Use `GET /config` afterward to confirm.
-- REST surface (full spec in README, `src/net/webApi.{h,cpp}`): `GET/POST /config`, `GET /status` (lightweight poll endpoint — the runtime `info` fields plus `_needReboot`, via `Config::needsReboot()`; the web UI polls it every 5 s to clear its reboot banner once the device reboots), `POST /reboot`, `POST /reset-wifi`, `GET /heap`. The `info` block (in both `/config` and `/status`) also carries an `ota` bool — `false` when `DISABLE_OTA` strips ElegantOTA's `/update` (sonoff envs) — which the web UI's System tab uses to show/hide its "Open firmware updater" link. `POST /config` partial updates are supported, but `dmx[]` is index-based so **all** elements must be sent together when updating that array; `_needReboot` (`Config::_dirty`, reset on boot, not persisted) flags pending changes.
-- **HTTP basic-auth** (optional, off by default): if `hw.authEnabled` is `true`, `webApi.cpp`'s `checkAuth()` helper requires HTTP basic-auth (`hw.authUser`/`hw.authPass`) for `POST /config`, `POST /reboot`, `POST /reset-wifi`, and `app/app.cpp` calls `ElegantOTA.setAuth(...)` to also gate `/update`. `GET /config`, `GET /status`, `GET /heap`, and the static web UI stay unauthenticated.
+- REST surface (full spec in README, `src/net/webApi.{h,cpp}`): `GET/POST /config`, `GET /status` (lightweight poll endpoint — the runtime `info` fields plus `_needReboot`, via `Config::needsReboot()`; the web UI polls it every 5 s to clear its reboot banner once the device reboots), `POST /reboot`, `POST /reset-wifi`, `GET /heap`, `GET/POST /preset` (default DMX preset, §5; `POST` auth-gated, `202`/`400`, live), `GET /dmx-input` (last received frame, for the UI's capture). The `info` block (in both `/config` and `/status`) also carries an `ota` bool — `false` when `DISABLE_OTA` strips ElegantOTA's `/update` (sonoff envs) — which the web UI's System tab uses to show/hide its "Open firmware updater" link. `POST /config` partial updates are supported, but `dmx[]` is index-based so **all** elements must be sent together when updating that array; `_needReboot` (`Config::_dirty`, reset on boot, not persisted) flags pending changes.
+- **HTTP basic-auth** (optional, off by default): if `hw.authEnabled` is `true`, `webApi.cpp`'s `checkAuth()` helper requires HTTP basic-auth (`hw.authUser`/`hw.authPass`) for `POST /config`, `POST /reboot`, `POST /reset-wifi`, `POST /preset`, and `app/app.cpp` calls `ElegantOTA.setAuth(...)` to also gate `/update`. `GET /config`, `GET /status`, `GET /heap`, and the static web UI stay unauthenticated.
 - **Canonical contract + standing rule (READ BEFORE TOUCHING THE REST API OR WEB UI):** [`docs/API_UX_DESIGN.md`](docs/API_UX_DESIGN.md) is the **authoritative, versioned** spec of the REST API and the configuration SPA's UX (it wins over README/code comments on conflict). Keep the REST API **backwards-compatible on a best-effort basis** — additive only: don't remove/rename/retype an existing field, endpoint, or status code; new fields are optional with safe defaults; keep accepting legacy values (e.g. `BINARY`/`RELAY`, `dhcp` always-true); a genuine breaking change needs a `CONFIG_SCHEMA_VERSION` bump + migration on the `configVersion` hook. **Any** change to an endpoint, the config schema, the `info` fields, the auth model, or the SPA's information architecture / per-section fields / save semantics / visibility rules **MUST**, in the same change, update that doc, bump its semver **contract version**, and add a changelog entry (`Compatible`/`Breaking`) — that's how other agents catch up from any point.
 
 ## 8. Conventions
