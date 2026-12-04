@@ -82,7 +82,8 @@ src/
 │                      #   context) + applyPending (main loop), like Config's B11 staging - see §5
 ├── connect.h/.cpp    # Connect - WiFi + in-house captive portal (192.168.4.1) serving
 │                      #   data/www/portal.html (placeholder-substituted in portalPage()) +
-│                      #   /style.css from LittleFS; non-blocking reconnect every 1s; reset()
+│                      #   /style.css from LittleFS; non-blocking reconnect (auto-reconnect + forced
+│                      #   reconnect() at most every 15 s, STA_RECONNECT_INTERVAL_MS); reset()
 │                      #   writes /force_portal.flag so the next boot forces the portal (B29).
 │                      #   StatusLed* is injected via Connect::init, not an extern global
 ├── app/
@@ -253,7 +254,7 @@ void App::loop() {
   artnet.loop();                    // parses incoming Art-Net UDP
   serviceDevices(true);             // default preset on silence + devices[i]->tick()
   ElegantOTA.loop();
-  connect.loop();                   // non-blocking WiFi reconnect check every 1s
+  connect.loop();                   // non-blocking WiFi check every 1s; forced reconnect <= every 15s
   platform::mdnsLoop();             // MDNS.update() on ESP8266; no-op on ESP32
   statusDisplay->loop();            // #if FEATURE_OLED
 }

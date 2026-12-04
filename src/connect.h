@@ -52,7 +52,13 @@ protected:
     // (firmware flashed without uploadfs), a minimal inline page is served.
     static constexpr const char *PORTAL_PAGE_PATH = "/www/portal.html";
 
+    // Runtime (loop()) WiFi loss: how often to force a fresh reconnect on top
+    // of the stack's own auto-reconnect. Must comfortably exceed one full
+    // connect (scan + auth + DHCP, a few seconds) or it aborts every attempt.
+    static const unsigned long STA_RECONNECT_INTERVAL_MS = 15000;
+
     unsigned long lastRefreshTime = 0;
+    unsigned long lastReconnectAttempt = 0;
     String hostName;
     // WiFi modem-sleep policy (config hw.wifiPowerSave). false = radio always
     // on (lowest Art-Net latency/jitter, best multi-device sync); applied on
