@@ -1,6 +1,6 @@
 # ArtNetEsp — REST API & UI Design Contract
 
-**Contract version: 2.3.0** · Last updated: 2026-11-29 · Applies to firmware 2026.2.x
+**Contract version: 2.4.0** · Last updated: 2026-12-04 · Applies to firmware 2026.2.x
 
 ## 1. Purpose & authority
 
@@ -284,6 +284,11 @@ Populated fresh per request. Nested under `info` in `GET /config`; the **body** 
 | `preset_channels` | int | **Optional** (firmware with preset support). Number of channels in the default DMX preset (§5.6); `0` = none. |
 | `preset_active` | bool | **Optional.** `true` while the default preset is driving the devices (no Art-Net). |
 | `dmx_effects` | array | **Optional** (absent on builds without a DMX port, e.g. sonoff). DMX_EFFECT catalogue, same shape as `strip_effects`. Its `value`s are numbered **independently** of strip effects and are equally permanent (never renumbered or reused). |
+| `artnet_packets` | int | **Optional** (firmware with contract ≥ 2.4.0). Art-Net/UDP datagrams read since boot (any opcode, any universe, incl. ArtPoll and non-Art-Net). |
+| `artnet_frames` | int | **Optional.** ArtDmx frames for the configured universe received since boot. |
+| `artnet_dispatched` | int | **Optional.** Frames actually sent to the devices. At most one per main-loop pass: the newest frame received in that pass. |
+| `artnet_coalesced` | int | **Optional.** Frames dropped because a newer one arrived in the same loop pass (`artnet_frames` − `artnet_dispatched`, ± one pending). Growth here is normal under load; it means the node is skipping stale frames instead of lagging behind. |
+| `artnet_max_drain` | int | **Optional.** Most datagrams read in a single loop pass since boot (capped at 32). Values near the cap mean the receive queue backed up. |
 
 ## 7. UI / UX specification (configuration SPA)
 
@@ -463,6 +468,14 @@ identical UX with any framework.
 
 > Append-only, newest first. One entry per contract-version bump. Tag each
 > `Compatible` or `Breaking`. See §4 for when an entry is required.
+
+### 2.4.0 — 2026-12-04 — `Compatible`
+
+- New optional `info` keys `artnet_packets`, `artnet_frames`,
+  `artnet_dispatched`, `artnet_coalesced`, `artnet_max_drain` (§6.5):
+  Art-Net receive diagnostics. Firmware now drains the UDP queue every loop
+  pass and applies only the newest frame. No other change to endpoints,
+  schema or the SPA.
 
 ### 2.3.0 — 2026-11-29 — `Compatible`
 
