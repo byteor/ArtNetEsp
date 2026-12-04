@@ -47,7 +47,7 @@ static void effectsToJson(JsonArray fx, const Info *list, size_t count)
 namespace
 {
 Ticker apiTicker;
-PresetStore *presetStore = nullptr; // set in setup(), for fillInfo()
+PresetStore *presetStore = nullptr;           // set in setup(), for fillInfo()
 const ArtnetService *artnetService = nullptr; // set in setup(), for fillInfo()
 
 void sendJson(AsyncWebServerRequest *request, int code, JsonDocument &doc)
