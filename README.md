@@ -30,6 +30,8 @@ A companion cross-platform mobile application - [ArtNetEsp Toolbox](https://gith
     - [RELAY](#relay)
     - [SERVO](#servo)
     - [REPEATER](#repeater)
+    - [STRIP](#strip)
+    - [DMX_EFFECT](#dmx_effect)
 - [Controls](#controls)
     - [Indicator LED](#indicator-led)
     - [Button](#button)
@@ -38,6 +40,7 @@ A companion cross-platform mobile application - [ArtNetEsp Toolbox](https://gith
 - [Web UI](#web-ui)
     - [Architecture](#architecture)
     - [Building and uploading](#building-and-uploading)
+- [Default DMX preset](#default-dmx-preset)
 - [REST API](#rest-api)
     - [GET /config](#get-config)
     - [GET /status](#get-status)
@@ -45,6 +48,8 @@ A companion cross-platform mobile application - [ArtNetEsp Toolbox](https://gith
     - [POST /reboot](#post-reboot)
     - [POST /reset-wifi](#post-reset-wifi)
     - [GET /heap](#get-heap)
+    - [GET /preset, POST /preset](#get-preset-post-preset)
+    - [GET /dmx-input](#get-dmx-input)
 - [OTA](#ota)
 - [Upgrading](#upgrading)
 - [TODO List](#todo)
@@ -167,6 +172,61 @@ _Universe is ignored for now_
 	]
 ```
 
+### STRIP
+
+Drives an addressable LED strip (WS2812 / WS2812B / SK6812-RGB class) with built-in effects: Fire, Spark and Wonder. The strip uses one DMX channel; the value on that channel selects the effect (`0` = off). Each effect has its own settings in the web UI.
+
+Config keys: `length` (LEDs, 1-300, default 60), `colorOrder` (default `GRB`), `pin`, `effects` (per-effect overrides). Max strips: ESP8266 1, ESP32 8, ESP32-S2/S3 4.
+
+See **[docs/STRIP_EFFECTS.md](docs/STRIP_EFFECTS.md)** for the DMX value table, every effect's settings, wiring and pin rules, and the migration note for older Wonder cues.
+
+```json
+	"dmx": [
+		{
+			"channel": 10,
+			"type": "STRIP",
+			"pin": 3,
+			"length": 60,
+			"colorOrder": "GRB"
+		}
+	]
+```
+
+### DMX_EFFECT
+
+Runs a built-in effect on the node's physical DMX512 output (the same DMX port and buffer the [REPEATER](#repeater) uses), so you can drive DMX fixtures without the console sending every channel. One DMX input channel selects the effect (`0` = off); each effect's settings, including which output channels it drives, live in the web UI. The first effect is **Blink** (value `1`), mainly for testing: it toggles one output channel (default `14`).
+
+You can have several DMX_EFFECT devices on one board, all sharing the DMX output. A DMX_EFFECT can't be used with a REPEATER on the same board: the REPEATER wins, and the DMX_EFFECT devices are disabled.
+
+See **[docs/DMX_EFFECTS.md](docs/DMX_EFFECTS.md)** for the DMX value table, every effect's settings and the rules.
+
+```json
+	"dmx": [
+		{
+			"channel": 1,
+			"type": "DMX_EFFECT",
+			"effects": { "blink": { "channel": 14, "periodMs": 1000 } }
+		}
+	]
+```
+
+## Default DMX preset
+
+A **default preset** is a set of DMX values the node uses whenever no Art-Net is coming in: WiFi is down or off, or no console is on the network. The devices get those values **as if a console had sent them**, so a relay can switch on, a dimmer can sit at half, a DMX_EFFECT can start an effect, or a REPEATER can put a fixed look on the DMX line.
+
+- It's active from power-on until the first Art-Net packet arrives (including while WiFi is still connecting), and again after **5 s** without Art-Net. The console takes over again with its next packet.
+- Channels not in the preset are 0.
+- Before any console has been heard, every device gets the preset. After that, it replaces the blackout of devices with **blackout** enabled; devices with blackout turned off keep holding their last value.
+- With no preset saved, nothing changes: devices black out on DMX silence as before.
+
+Edit it on the web UI's **Preset** tab (which can also capture the console's current output), or with `POST /preset`. The format is a JSON object mapping DMX channel to value:
+
+```json
+{ "1": 33, "2": 11 }
+```
+
+It's saved on the device (`/config/preset.json`) and takes effect immediately, without a reboot. Note: `pio run -t uploadfs` replaces the whole filesystem, so it erases the preset along with the config.
+
 ## Controls
 
 ### Indicator LED
@@ -194,12 +254,17 @@ TBD
 
 ## WiFi connection and Captive Portal
 
-On startup, if a known WiFi network is not available or WiFi was never successfully connected before, Captive Portal starts and
-is accessible via default IP address: [192.168.4.1](192.168.4.1)
+On startup the device tries its saved WiFi network for 10 seconds. What happens if that fails depends on the chip:
 
-If a known network comes back to life while the Captive Portal is active, the device will be automatically connected to it.
+- **No saved network** (first boot, or after a WiFi reset): the Captive Portal starts on both chips, reachable at [192.168.4.1](http://192.168.4.1).
+- **ESP8266 with a saved network:** the device **never** falls back to the Captive Portal - it keeps retrying the saved network until it comes back (e.g. a router still booting after a power cut), however long that takes. To get to the portal, reset WiFi: long-press the button (5 s by default), or `POST /reset-wifi` while the device is still online.
+- **ESP32 with a saved network:** the Captive Portal starts, and the device keeps retrying the saved network in the background at the same time. If the saved network comes back first, the device leaves the portal and reboots onto it.
 
-WiFi connection is constantly being checked every second. If connection is lost _after_ startup, the device keeps running - DMX devices, Art-Net, the web UI/API, etc. are unaffected - and a non-blocking reconnect to the last-known network is attempted every second in the background. The Captive Portal is **not** re-opened for a runtime disconnect; only a fresh boot without a working network falls back to the Captive Portal as described above.
+A WiFi reset (long press or `POST /reset-wifi`) erases the saved network and reboots into the Captive Portal. Credentials entered in the portal are only saved once the device has actually connected with them - a mistyped password reboots back into the portal instead of being remembered.
+
+The portal's network list is scanned once when the portal starts; tap the Rescan (↻) button to refresh it (phones may briefly drop off the setup network during a rescan, as the single radio leaves its channel to scan).
+
+WiFi connection is constantly being checked every second. If connection is lost _after_ startup, the device keeps running - DMX devices, Art-Net, the web UI/API, etc. are unaffected - and the WiFi stack's auto-reconnect retries the last-known network in the background, with a forced fresh reconnect at most every 15 seconds (so each attempt has time to finish association, WPA handshake and DHCP - e.g. after the access point reboots). The Captive Portal is **not** re-opened for a runtime disconnect; only a fresh boot falls back to it, as described above.
 
 ## Web UI
 
@@ -295,7 +360,7 @@ Response example:
         // An array of virtual DMX devices (up to 4 on ESP8266 / 8 on ESP32)
         {
             "channel": 8, // DMX channel
-            "type": "DIMMER", // Device type - DIMMER | RELAY | SERVO | REPEATER
+            "type": "DIMMER", // Device type - DIMMER | RELAY | SERVO | REPEATER | STRIP | DMX_EFFECT
             "pin": 5, // Output pin
             "level": "HIGH", // Output pin 'active' level - LOW | HIGH
             "threshold": 127, // A level at such RELAY changes its state
@@ -322,10 +387,25 @@ Response example:
     "rssi": -47,
     "uptime": 123456,
     "free_heap": 47820,
+    "artnet_packets": 18234,
+    "artnet_frames": 18190,
+    "artnet_dispatched": 17012,
+    "artnet_coalesced": 1178,
+    "artnet_max_drain": 6,
     "ota": true,
     "_needReboot": false
 }
 ```
+
+Art-Net receive diagnostics (counters since boot):
+
+| Field | Meaning |
+|---|---|
+| `artnet_packets` | UDP datagrams read from the Art-Net socket (any opcode or universe, incl. ArtPoll) |
+| `artnet_frames` | ArtDmx frames received for the configured universe |
+| `artnet_dispatched` | Frames applied to the devices - at most one per main-loop pass, always the newest |
+| `artnet_coalesced` | Frames skipped because a newer one arrived in the same pass (stale frames dropped instead of queued) |
+| `artnet_max_drain` | Most datagrams read in one loop pass (capped at 32); values near the cap mean the receive queue backed up |
 
 ### POST /config
 
@@ -378,7 +458,7 @@ with HTTP `202 Accepted`. Use `GET /config` afterward to confirm the new values 
 
 ### HTTP basic-auth
 
-Set `hw.authEnabled: true` (with `hw.authUser`/`hw.authPass`) via `POST /config` (then `POST /reboot`) to require HTTP basic-auth for `POST /config`, `POST /reboot`, `POST /reset-wifi` and OTA `/update`. `GET /config`, `GET /status`, `GET /heap` and the static web UI (`/`) remain unauthenticated. Off by default - existing configs are unaffected.
+Set `hw.authEnabled: true` (with `hw.authUser`/`hw.authPass`) via `POST /config` (then `POST /reboot`) to require HTTP basic-auth for `POST /config`, `POST /reboot`, `POST /reset-wifi`, `POST /preset` and OTA `/update`. `GET /config`, `GET /status`, `GET /heap`, `GET /preset`, `GET /dmx-input` and the static web UI (`/`) remain unauthenticated. Off by default - existing configs are unaffected.
 
 ### POST /reboot
 
@@ -391,6 +471,18 @@ Resets WiFi settings and reboots
 ### GET /heap
 
 Returns the heap size
+
+### GET /preset, POST /preset
+
+`GET /preset` returns the [default DMX preset](#default-dmx-preset) as `{"<channel>": <value>, ...}` (`{}` when there is none). `POST /preset` replaces the whole preset with the posted object (`{}` clears it). Channels must be `"1"`-`"512"` and values integers `0`-`255`; an invalid entry rejects the whole request with `400 {"error": "..."}`. A valid request returns `202 {"status":"pending"}` and is applied within a moment, without a reboot. `GET /status` reports `preset_channels` (how many channels are saved) and `preset_active` (whether the preset is driving the devices right now).
+
+```bash
+curl -X POST -H 'Content-Type: application/json' -d '{"1": 33, "2": 11}' http://<device>/preset
+```
+
+### GET /dmx-input
+
+The last Art-Net frame received on the node's universe: `{"received": true, "age_ms": 120, "values": {"1": 33, "2": 11}}`, listing non-zero channels only. `received` is `false` until the first frame since boot. The web UI uses it to capture the console's current output as the preset.
 
 ## OTA
 
@@ -452,7 +544,7 @@ Know what that implies before putting a node on a shared network:
 - [ ] Document all known implementations
 - [x] DMX: support multiple universes (one per physical device)
 - [ ] DMX: single-channel Dimmer (new type)
-- [ ] DMX: NeoPixel strip (new type)
+- [x] DMX: NeoPixel strip (new type)
 - [x] Strobe: Flip
 - [x] Strobe: Fix Stroboscope (or remove stroboscope at all)
 - [x] ArtNet: BUG: Repeater skips broadcasts
@@ -491,6 +583,8 @@ A large internal refactor (the `big-refactor` branch) plus a new configuration w
 - **Optional HTTP basic-auth** for config / reboot / reset-wifi / OTA.
 - **Per-device "blackout on DMX signal loss"** option (DMX-timeout blackout is now configurable).
 - Repeater on ESP32 actually works (DMX sender on Core 1); tested on ESP32, ESP32-S3.
+- **Fixed Art-Net receive lag** - the node read only one UDP packet per main-loop pass, so at 40 fps (or with uneven/bursty senders) frames queued up and the lights fell hundreds of ms behind the console. It now drains the queue every pass (up to 32 packets / 4 ms) and applies only the newest frame. New `GET /status` counters (`artnet_packets`, `artnet_frames`, `artnet_dispatched`, `artnet_coalesced`, `artnet_max_drain`) show what's happening.
+- **Fixed: node never rejoined WiFi after an access-point reboot** - the runtime reconnect fired every second, aborting each attempt before it could finish. It now relies on the WiFi stack's auto-reconnect and forces a fresh reconnect at most every 15 s.
 - Source restructured into `app/`/`core/`/`net/`/`platform/` layers with a host-side unit-test suite; web assets built with a Vite/Preact toolchain (see [AGENTS.md](AGENTS.md)).
 
 ### 2025.1

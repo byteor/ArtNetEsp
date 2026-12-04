@@ -1,4 +1,7 @@
-import type { DeviceConfig, DmxType } from "../types";
+import type { ColorOrder, DeviceConfig, DmxType, Info } from "../types";
+import { StripEffects } from "./StripEffects";
+
+const COLOR_ORDERS: ColorOrder[] = ["RGB", "RBG", "GRB", "GBR", "BRG", "BGR"];
 
 const TYPES: DmxType[] = ["BINARY", "DIMMER", "SERVO", "REPEATER", "DISABLED"];
 
@@ -7,13 +10,39 @@ interface Props {
   device: DeviceConfig;
   onChange: (d: DeviceConfig) => void;
   onRemove: () => void;
+  info?: Info;
+  // Status-LED / button GPIOs; a STRIP on either is disabled by the firmware.
+  reservedPins?: number[];
+  // True when adding another STRIP is blocked (never blocks an existing one).
+  stripLimitHit?: boolean;
 }
 
-export function DeviceCard({ index, device, onChange, onRemove }: Props) {
+export function DeviceCard({ index, device, onChange, onRemove, info, stripLimitHit, reservedPins }: Props) {
+  const stripFx = info?.strip_effects;
+  const dmxFx = info?.dmx_effects;
+  const stripPins = info?.strip_pins;
+  const types: DmxType[] = [
+    ...TYPES.slice(0, -1),
+    ...(stripFx ? (["STRIP"] as DmxType[]) : []),
+    ...(dmxFx ? (["DMX_EFFECT"] as DmxType[]) : []),
+    "DISABLED",
+  ];
+  const changeType = (nt: DmxType) => {
+    if (nt === "STRIP") {
+      const pin = stripPins?.length ? stripPins[0] : device.pin;
+      onChange({
+        ...device,
+        type: nt,
+        pin,
+        length: device.length ?? 60,
+        colorOrder: device.colorOrder ?? "GRB",
+      });
+    } else onChange({ ...device, type: nt });
+  };
   const set = <K extends keyof DeviceConfig>(k: K, v: DeviceConfig[K]) =>
     onChange({ ...device, [k]: v });
   const t = device.type;
-  const hasPin = t === "BINARY" || t === "DIMMER" || t === "SERVO";
+  const hasPin = t === "BINARY" || t === "DIMMER" || t === "SERVO" || t === "STRIP";
   const hasLevel = t === "BINARY" || t === "DIMMER";
 
   return (
@@ -27,16 +56,20 @@ export function DeviceCard({ index, device, onChange, onRemove }: Props) {
       <div class="grid">
         <div class="field">
           <label>Type</label>
-          <select value={t} onChange={(e) => set("type", e.currentTarget.value as DmxType)}>
-            {TYPES.map((x) => (
-              <option key={x} value={x}>
+          <select value={t} onChange={(e) => changeType(e.currentTarget.value as DmxType)}>
+            {types.map((x) => (
+              <option
+                key={x}
+                value={x}
+                disabled={x === "STRIP" && !!stripLimitHit && t !== "STRIP"}
+              >
                 {x}
               </option>
             ))}
           </select>
         </div>
         <div class="field">
-          <label>Start channel</label>
+          <label>{t === "DMX_EFFECT" ? "Input channel" : "Start channel"}</label>
           <input
             type="number"
             min={1}
@@ -49,12 +82,25 @@ export function DeviceCard({ index, device, onChange, onRemove }: Props) {
         {hasPin && (
           <div class="field">
             <label>GPIO pin</label>
-            <input
-              type="number"
-              min={0}
-              value={device.pin}
-              onInput={(e) => set("pin", Number(e.currentTarget.value))}
-            />
+            {t === "STRIP" && stripPins?.length ? (
+              <select
+                value={device.pin}
+                onChange={(e) => set("pin", Number(e.currentTarget.value))}
+              >
+                {stripPins.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <input
+                type="number"
+                min={0}
+                value={device.pin}
+                onInput={(e) => set("pin", Number(e.currentTarget.value))}
+              />
+            )}
           </div>
         )}
         {hasLevel && (
@@ -80,6 +126,39 @@ export function DeviceCard({ index, device, onChange, onRemove }: Props) {
               onInput={(e) => set("threshold", Number(e.currentTarget.value))}
             />
           </div>
+        )}
+        {t === "STRIP" && reservedPins?.includes(device.pin) && (
+          <div class="warn">
+            GPIO {device.pin} is the status LED or button pin; the firmware will disable this strip.
+            Pick another pin.
+          </div>
+        )}
+        {t === "STRIP" && (
+          <>
+            <div class="field">
+              <label>LED count</label>
+              <input
+                type="number"
+                min={1}
+                max={300}
+                value={device.length ?? 60}
+                onInput={(e) => set("length", Number(e.currentTarget.value))}
+              />
+            </div>
+            <div class="field">
+              <label>Colour order</label>
+              <select
+                value={device.colorOrder ?? "GRB"}
+                onChange={(e) => set("colorOrder", e.currentTarget.value as ColorOrder)}
+              >
+                {COLOR_ORDERS.map((o) => (
+                  <option key={o} value={o}>
+                    {o}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </>
         )}
         {t === "DIMMER" && (
           <>
@@ -114,6 +193,20 @@ export function DeviceCard({ index, device, onChange, onRemove }: Props) {
           />{" "}
           Blackout on DMX signal loss
         </label>
+      )}
+      {t === "STRIP" && stripFx && (
+        <StripEffects
+          effects={stripFx}
+          value={device.effects}
+          onChange={(v) => set("effects", v)}
+        />
+      )}
+      {t === "DMX_EFFECT" && dmxFx && (
+        <StripEffects
+          effects={dmxFx}
+          value={device.effects}
+          onChange={(v) => set("effects", v)}
+        />
       )}
     </div>
   );

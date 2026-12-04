@@ -24,6 +24,9 @@
 // checks; DMX_BUFFER_SIZE is the buffer/wire size.
 #define DMX_BUFFER_SIZE (DMX_CHANNELS + 1)
 
+// How often refresh() lets a frame go out (25 fps - DMX's usual refresh).
+#define DMX_PORT_REFRESH_MS 40
+
 class DmxPort
 {
 protected:
@@ -38,6 +41,7 @@ protected:
     DMXESPSerial dmx;
 #endif
     bool initialized = false;
+    unsigned long lastRefresh = 0;
     // Diagnostics: write()/writeFrame() calls dropped because dataMutex
     // couldn't be taken within 10ms (ESP32 only; stays 0 on ESP8266).
     uint32_t droppedWrites = 0;
@@ -59,6 +63,19 @@ public:
     // per-channel loop.
     void writeFrame(const uint8_t *frameData, uint16_t size);
     void update();
+    // Shared, throttled send for devices that write into the port
+    // (DMX_EFFECT): any number of them can call this every tick, but the
+    // frame send (blocking ~23ms on ESP8266; a no-op on ESP32, where the
+    // core-1 sender task transmits continuously) runs at most once per
+    // DMX_PORT_REFRESH_MS.
+    void refresh()
+    {
+        if (millis() - lastRefresh >= DMX_PORT_REFRESH_MS)
+        {
+            lastRefresh = millis();
+            update();
+        }
+    }
     uint32_t getDroppedWrites() const { return droppedWrites; }
 };
 

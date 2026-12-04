@@ -1,5 +1,9 @@
 #include "config.h"
 #include "core/configCodec.h"
+#include "core/dmxfx/dmxFxRules.h"
+#include "core/strip/stripPins.h"
+#include "platform/stripChip.h"
+#include "boards/features.h"
 namespace art
 {
 // cppcheck-suppress uninitMemberVar  // _pendingJson (2-4KB, config.h) is only ever read after stageUpdate() fully populates it (gated by _hasPending); zero-initializing it here would just cost boot-time cycles for no safety benefit
@@ -206,9 +210,29 @@ void Config::configFromJson(JsonVariant doc)
             if (dmx.size() >= MAX_DMX_DEVICES)
                 break;
             DeviceConfig deviceConfig = core::dmxChannelFromJson(channel, defaults);
-            // Repeater uses the fixed DMX UART pins, Disabled uses nothing -
-            // only pin-driving types need a valid GPIO.
+            if (deviceConfig.type == DmxType::Strip)
+            {
+#if !FEATURE_STRIP
+                LOG(F("Rejecting STRIP device: not supported on this board"));
+                deviceConfig.type = DmxType::Disabled;
+#else
+                // ESP8266 strips can only use GPIO1-3; default to the DMA pin (3).
+                if (!kIsEsp32 && channel["pin"].isNull())
+                    deviceConfig.pin = 3;
+#endif
+            }
+#if !FEATURE_DMX_PORT
+            if (deviceConfig.type == DmxType::DmxEffect)
+            {
+                LOG(F("Rejecting DMX_EFFECT device: no DMX port on this board"));
+                deviceConfig.type = DmxType::Disabled;
+            }
+#endif
+            // Repeater/DmxEffect use the fixed DMX UART pins, Disabled uses nothing -
+            // only pin-driving types need a valid GPIO. Strip pins are checked
+            // by validateStrips() below.
             if (deviceConfig.type != DmxType::Repeater && deviceConfig.type != DmxType::Disabled &&
+                deviceConfig.type != DmxType::Strip && deviceConfig.type != DmxType::DmxEffect &&
                 !core::isValidGpio(deviceConfig.pin, kIsEsp32))
             {
                 LOG("Rejecting device with invalid pin " + String(deviceConfig.pin));
@@ -232,6 +256,16 @@ void Config::configFromJson(JsonVariant doc)
         parsedHw.buttonPin = hardware.buttonPin;
     }
     hardware = parsedHw;
+
+    // Before validateStrips: a disabled DMX_EFFECT still leaves the REPEATER
+    // owning the DMX UART, which is what the strip GPIO2 rule checks.
+    size_t rejectedFx = core::dmxfx::validateDmxEffects(dmx);
+    if (rejectedFx > 0)
+        LOG("Rejected " + String(rejectedFx) + " DMX_EFFECT device(s): a REPEATER owns the DMX output");
+
+    size_t rejectedStrips = core::strip::validateStrips(dmx, hardware, currentStripChip());
+    if (rejectedStrips > 0)
+        LOG("Rejected " + String(rejectedStrips) + " STRIP device(s): pin/count not allowed on this chip");
 }
 
 void Config::configToJson(JsonDocument &doc, bool includeSecrets)

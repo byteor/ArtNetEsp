@@ -1,6 +1,6 @@
 # AGENTS.md
 
-ArtNetEsp is an ESP8266/ESP32 Arduino firmware project (built with PlatformIO) that turns a cheap dev board into an Art-Net node — receiving DMX-over-WiFi from a lighting console (typically [QLC+](https://www.qlcplus.org/)) and driving relays, PWM dimmers, servos, or a real DMX512 line via an RS485 "repeater". It was built for community theater: cheap, wireless, no commercial lighting console required. Current version: 2026.2.x (auto-bumped every build — Gotcha #1).
+ArtNetEsp is an ESP8266/ESP32 Arduino firmware project (built with PlatformIO) that turns a cheap dev board into an Art-Net node — receiving DMX-over-WiFi from a lighting console (typically [QLC+](https://www.qlcplus.org/)) and driving relays, PWM dimmers, servos, addressable LED strips, or a real DMX512 line via an RS485 "repeater". It was built for community theater: cheap, wireless, no commercial lighting console required. Current version: 2026.2.x (auto-bumped every build — Gotcha #1).
 
 The `big-refactor` branch (see `docs/REFACTORING_PLAN.md`) restructured most of `src/` without changing any externally-visible behavior (REST schema, FS paths, board pin assignments) — `src/app/`, `src/core/`, `src/net/`, and `src/platform/` are all new since that refactor, and `main.cpp` is now a 14-line shell. The sections below describe the post-refactor layout.
 
@@ -44,14 +44,14 @@ DEVICE=http://<host>.local npm run dev     # live dev w/ HMR, REST proxied to a 
 
    **Caveat — flags read by third-party library code must stay global `-D` flags.** A board header is only visible to files that `#include "boards/board.h"`, but a library's own `.cpp` (a separate translation unit) only sees `platformio.ini`'s `build_flags`. `ELEGANTOTA_USE_ASYNC_WEBSERVER=1` is the flag that bites: it must remain a `-D` in `platformio.ini` (ElegantOTA's own source reads it to pick its `begin(AsyncWebServer*, ...)` overload), not a `#define` in a board header — moving it produced a link error (`undefined reference to ElegantOTAClass::begin(AsyncWebServer*, const char*, const char*)`) because the library compiled without the macro while `main.cpp` compiled with it. `DISABLE_OTA` (sonoff_basic/sonoff_s31) is fine as a header-only `#define` because `main.cpp` includes `boards/board.h` *before* `<ElegantOTA.h>` and ElegantOTA isn't in those envs' `lib_deps` at all.
 
-4. **`src/boards/features.h` derives four always-defined `FEATURE_*` flags from `BOARD_<NAME>`, gating whole modules.** `FEATURE_DMX_PORT`, `FEATURE_SERVO`, and `FEATURE_DIMMER` are `0` on `BOARD_SONOFF_BASIC`/`BOARD_SONOFF_S31` (the `sonoff_basic`/`sonoff_s31` environments) and `1` everywhere else; `FEATURE_OLED` is `1` on `BOARD_D1_MINI_OLED`/`BOARD_HELTEC_WIFI_KIT_8`/`BOARD_SEEED_XIAO_ESP32S3_OLED` and `0` everywhere else. Because these are value macros (always defined), code tests them with `#if FEATURE_X`, never `#ifdef`/`#ifndef`.
+4. **`src/boards/features.h` derives five always-defined `FEATURE_*` flags from `BOARD_<NAME>`, gating whole modules.** `FEATURE_DMX_PORT`, `FEATURE_SERVO`, `FEATURE_DIMMER`, and `FEATURE_STRIP` are `0` on `BOARD_SONOFF_BASIC`/`BOARD_SONOFF_S31` (the `sonoff_basic`/`sonoff_s31` environments) and `1` everywhere else; `FEATURE_OLED` is `1` on `BOARD_D1_MINI_OLED`/`BOARD_HELTEC_WIFI_KIT_8`/`BOARD_SEEED_XIAO_ESP32S3_OLED` and `0` everywhere else. Because these are value macros (always defined), code tests them with `#if FEATURE_X`, never `#ifdef`/`#ifndef`.
    - `src/dmx/dmx.h` and `src/dmx/dmx8266.cpp` — and therefore all of `src/dmx/` — are wrapped in `#if FEATURE_DMX_PORT`.
    - `device/repeater.h` is wrapped in `#if FEATURE_DMX_PORT`; `device/dmxServo.h` in `#if FEATURE_SERVO`; `device/dimmer.h`/`.cpp` (`PwmDimmer`) self-guard with `#if FEATURE_DIMMER`.
    - `src/hw/oledDisplay.h` (`StatusDisplay`) is wrapped in `#if FEATURE_OLED`, as is `src/boards/board.h`'s `<Wire.h>`/`<SPI.h>` include block.
    - `src/app/deviceFactory.cpp` mirrors this: it includes `device/relay.h` unconditionally and `device/dmxServo.h`/`device/dimmer.h`/`device/repeater.h` under their respective `#if FEATURE_SERVO`/`FEATURE_DIMMER`/`FEATURE_DMX_PORT` guards, and each non-`Relay` `case` in `makeDevice()`'s `switch (cfg.type)` (`Servo`/`Dimmer`/`Repeater`) gets its own `#if FEATURE_*`/`#endif` pair; `Relay` and `default: return nullptr` are unguarded.
-   - `lib_ignore` on `sonoff_basic`/`sonoff_s31` still drops `Wire`, `SPI`, and `Servo` as belt-and-suspenders — new code that unconditionally includes these will fail to link on Sonoff boards even though `FEATURE_OLED=0`/`FEATURE_SERVO=0` already keep the referencing headers out of those builds.
+   - `lib_ignore` on `sonoff_basic`/`sonoff_s31` still drops `Wire`, `SPI`, `Servo`, and `NeoPixelBus` as belt-and-suspenders — new code that unconditionally includes these will fail to link on Sonoff boards even though `FEATURE_OLED=0`/`FEATURE_SERVO=0` already keep the referencing headers out of those builds.
 
-   **Any new device type or feature that needs Servo/SPI/Wire/extra flash must be wrapped in the matching `#if FEATURE_*`** (add a new flag to `features.h` if none of the existing four fit).
+   **Any new device type or feature that needs Servo/SPI/Wire/extra flash must be wrapped in the matching `#if FEATURE_*`** (add a new flag to `features.h` if none of the existing five fit).
 
 5. **The ESP32 core-1 DMX sender task (`src/dmx/dmx32.cpp`) is fragile and load-bearing.** It's a FreeRTOS task pinned to core 1 (priority 2), looping every `refreshIntervalMs` (40ms), double-buffered through `dataMutex`. The existing pattern copies the buffer under the mutex, **releases the mutex, then** does the blocking `dmx_write`/`dmx_send_num`/`dmx_wait_sent` calls — preserve this ordering; doing blocking I/O while holding `dataMutex` would stall `write()` callers on core 0 (the Art-Net frame handler). `write()` itself uses a 10ms mutex-timeout and **silently drops** the value if it can't get the lock — no error is logged, so "DMX channel not updating" can be this. This code only landed in v2026.1.2 (commit `9d82329`) after the repeater was previously broken on ESP32 — treat it as fragile, not a casual refactor target. `dmx8266.cpp` is a completely different, simple synchronous wrapper around `ESPDMX` — don't assume the two `DmxProxy` implementations behave the same beyond their shared interface.
 
@@ -63,7 +63,7 @@ DEVICE=http://<host>.local npm run dev     # live dev w/ HMR, REST proxied to a 
 
 9. **`.vscode/` and `.pio/` are gitignored but exist locally** with PlatformIO-generated content (build cache, IDE IntelliSense config). Don't be alarmed they're "untracked", and don't try to add or clean them up.
 
-10. **Default DMX-silence blackout**: `Device::handle()` (`device.h`) calls `set(channel, 0)` if no `frame()` has arrived in `DMX_SILENCE_TIMEOUT` (5000ms). This is shared by all four device types. README's TODO lists "make blackout on DMX timeout optional" — if you implement that, it's a base-class change affecting everything.
+10. **Default DMX-silence blackout**: `Device::handle()` (`device.h`) calls `set(channel, 0)` if no `frame()` has arrived in `DMX_SILENCE_TIMEOUT` (5000ms). This is shared by all device types. Two things suppress it: the per-device `"blackout": false` flag, and a saved **default DMX preset** (`Device::setPresetOnSilence`, set by `App`) — then `App::serviceDevices()` sends the preset on silence instead (see §5 "Default DMX preset").
 
 11. **Multi-device configs are lightly tested.** README itself says running multiple DMX devices "wasn't properly tested other than 3 DIMMER channels on ESP8266". Be extra careful with assumptions about concurrent device behavior, especially an ESP32 repeater (core-1 task) running alongside other device types.
 
@@ -78,9 +78,12 @@ src/
 ├── main.cpp          # 14 lines: App app; app.setup(); app.loop();
 ├── config.h/.cpp     # art::Config - JSON load/save (LittleFS via ESP_FS), DeviceConfig/
 │                      #   HardwareConfig structs; DmxType is an alias for core::DmxType
+├── presetStore.h/.cpp # PresetStore - default DMX preset (/config/preset.json): load, stage (web
+│                      #   context) + applyPending (main loop), like Config's B11 staging - see §5
 ├── connect.h/.cpp    # Connect - WiFi + in-house captive portal (192.168.4.1) serving
 │                      #   data/www/portal.html (placeholder-substituted in portalPage()) +
-│                      #   /style.css from LittleFS; non-blocking reconnect every 1s; reset()
+│                      #   /style.css from LittleFS; non-blocking reconnect (auto-reconnect + forced
+│                      #   reconnect() at most every 15 s, STA_RECONNECT_INTERVAL_MS); reset()
 │                      #   writes /force_portal.flag so the next boot forces the portal (B29).
 │                      #   StatusLed* is injected via Connect::init, not an extern global
 ├── app/
@@ -94,14 +97,32 @@ src/
 │   ├── dmxTypes.h    # enum class DmxType, toWireString/fromWireString, DMX_CHANNELS/DMX_PACKET_SIZE
 │   ├── dimmerLogic.h # DimmerLogic - PWM dimmer/strobe timing state machine (used by PwmDimmer)
 │   ├── configModel.h # DeviceConfig/HardwareConfig PODs (aliased as art:: in config.h) - header-only
+│   ├── dmxPreset.h   # DmxPreset - default preset {"<ch>": value} parse/validate/serialize, 512-ch frame
+│   ├── presetFallback.h # PresetFallback - when the preset applies (boot until 1st frame, 5 s silence)
+│   ├── artnetCoalescer.h # Art-Net drain loop (packet cap + time budget) + newest-frame coalescing - see §5
 │   └── configCodec.h # inline ArduinoJson <-> configModel.h conversions (dmxChannelToJson/FromJson,
 │                      #   hardwareToJson/FromJson) - header-only (Phase 5
 │                      #   binding rule: [env:native] doesn't compile src/*.cpp, so no configCodec.cpp)
+├── core/strip/       # STRIP effect plugins - platform-free (natively tested, see test_strip*)
+│   ├── color.h       # Rgb, blend/dim/grey helpers, color-order permutation, FRAME_INTERVAL_MS (54)
+│   ├── effect.h      # Effect interface (render into Rgb frame), ParamDesc, EffectInfo, resolveParams
+│   ├── effectRegistry.h  # kEffects[] - the ONLY file touched to register an effect; DMX values permanent
+│   ├── fireEffect.h / sparkEffect.h / wonderEffect.h  # the three ported effects (DMX 1 / 2 / 3)
+│   ├── stripController.h # DMX value -> active effect selection, restart-on-change, flip/resume
+│   └── stripPins.h   # StripChip, allowed pins per chip, max strips, validateStrips()
+├── core/dmxfx/       # DMX_EFFECT effect plugins - platform-free (natively tested, see test_dmxfx)
+│   ├── effect.h      # Effect interface (render(elapsedMs, DmxOut&)), DmxOut, EffectInfo; reuses
+│   │                  #   strip's ParamDesc/StripParam/resolveParams (shared `effects` config shape)
+│   ├── effectRegistry.h  # kEffects[] - register an effect here; DMX values permanent, own numbering
+│   ├── blinkEffect.h # Blink (DMX 1) - framework test effect: blinks one channel, holds another
+│   ├── embersEffect.h # Embers (DMX 2) - campfire charcoal glow on an RGB + dimmer fixture
+│   ├── dmxFxController.h # DMX value -> active effect; tracks written channels, zeroes them on stop
+│   └── dmxFxRules.h  # validateDmxEffects(): a REPEATER disables every DMX_EFFECT
 ├── net/
-│   ├── artnetService.h/.cpp  # ArtnetService - Art-Net UDP receive; single-path slice dispatch
+│   ├── artnetService.h/.cpp  # ArtnetService - Art-Net UDP receive (drain + coalesce); single-path slice dispatch
 │   │                  #   to device->onDmx(universe, slice) - see §5
 │   └── webApi.h/.cpp  # REST API (replaces the old top-level api.h): GET/POST /config, GET /status,
-│                      #   POST /reboot, POST /reset-wifi, GET /heap - see §7
+│                      #   POST /reboot, POST /reset-wifi, GET /heap, GET/POST /preset, GET /dmx-input - see §7
 ├── platform/
 │   ├── filesystem.h  # ESP_FS - unified LittleFS (ESP8266) / LittleFS (ESP32, since R2) wrapper
 │   ├── pwm.h/.cpp    # Pwm::init/write - LEDC on ESP32, analogWrite on ESP8266
@@ -109,10 +130,11 @@ src/
 │   │                  #   started in App::setup() after WiFi connects (ESP8266 needs mdnsLoop())
 │   ├── netbios.h     # platform::netbiosBegin - NetBIOS name responder (ESP8266NetBIOS/ESP32
 │   │                  #   NetBIOS, bundled); router-independent LAN name (mainly Windows)
-│   └── servo.h       # <Servo.h> include wrapper (only relevant under FEATURE_SERVO)
+│   ├── servo.h       # <Servo.h> include wrapper (only relevant under FEATURE_SERVO)
+│   └── stripChip.h   # Maps the build target to core::strip::StripChip (only under FEATURE_STRIP); device/stripOutput.{h,cpp} is the NeoPixelBus wrapper
 ├── boards/
 │   ├── board.h       # Dispatches on -D BOARD_<NAME> to the matching per-board header - see Gotcha #3
-│   ├── features.h    # Derives FEATURE_DMX_PORT/FEATURE_SERVO/FEATURE_DIMMER/FEATURE_OLED - Gotcha #4
+│   ├── features.h    # Derives FEATURE_DMX_PORT/FEATURE_SERVO/FEATURE_DIMMER/FEATURE_OLED/FEATURE_STRIP - Gotcha #4
 │   └── <env>.h       # One self-contained header per environment: pins, LED, button, OLED geometry
 ├── hw/
 │   ├── logger.h      # LOG() macro = Serial.println
@@ -126,7 +148,10 @@ src/
 │   ├── dimmer.h/cpp  # PwmDimmer - thin shell over core::DimmerLogic; 2 DMX channels
 │   │                  #   (level, strobe speed); #if FEATURE_DIMMER self-guarded
 │   ├── dmxServo.h    # DmxServo - DMX 0-255 -> servo microseconds (header-only)
-│   └── repeater.h    # DmxRepeater - Art-Net -> DMX512 gateway via DmxPort, 512ch (header-only)
+│   ├── repeater.h    # DmxRepeater - Art-Net -> DMX512 gateway via DmxPort, 512ch (header-only)
+│   ├── dmxEffect.h   # DmxEffectDevice - 1 input channel -> core::dmxfx effect -> DmxPort (FEATURE_DMX_PORT)
+│   ├── strip.h/cpp   # LedStrip : Device - owns the active effect, frame timer, DMX -> effect (FEATURE_STRIP)
+│   └── stripOutput.h/cpp  # NeoPixelBus output: color-order translation + runtime pin/method wrapper
 └── dmx/
     ├── dmx.h         # DmxPort declaration; entire src/dmx/ tree is #if FEATURE_DMX_PORT
     ├── dmx32.cpp     # ESP32: core-1 FreeRTOS sender task (esp_dmx, mutex double-buffer)
@@ -134,8 +159,16 @@ src/
 
 test/
 ├── test_sanity/      # [env:native] smoke test
+├── test_configcodec/ # native tests for src/core/configCodec.h
 ├── test_dmxtypes/    # native tests for src/core/dmxTypes.h
-└── test_dimmerlogic/ # native tests for src/core/dimmerLogic.h
+├── test_dimmerlogic/ # native tests for src/core/dimmerLogic.h
+├── test_stripcore/   # native tests for src/core/strip/color.h helpers
+├── test_stripeffects/ # golden test (fire=1, spark=2, wonder=3, unique ids) + per-effect frame snapshots
+├── test_stripcontroller/ # DMX value -> effect selection, restart/flip semantics
+├── test_strippins/   # stripPins.h rules: per-chip pins, max strips, validateStrips()
+├── test_dmxfx/       # DMX effects: golden values (blink=1, embers=2), blink timing, controller, REPEATER rule
+├── test_dmxpreset/   # default preset: parse/validate/serialize, PresetFallback timing
+└── test_artnetcoalescer/ # Art-Net drain caps/budget, newest-frame coalescing, zero-pad, stats
 
 web/                     # web-UI SOURCE (Vite + Preact + TS) - Gotcha #13. `npm run build`
 ├── src/                 #   emits the minified bundle into data/www/ (committed)
@@ -143,7 +176,8 @@ web/                     # web-UI SOURCE (Vite + Preact + TS) - Gotcha #13. `npm
 │   ├── api.ts           # typed REST wrappers (getConfig/saveSection/reboot/resetWifi)
 │   ├── types.ts         # TS mirror of the config schema
 │   └── components/      # Header, GeneralSection, DevicesSection, WifiSection,
-│                        #   AdvancedSection, Actions, ConfirmModal, Toast, Tabs
+│                        #   AdvancedSection, PresetSection, Actions, ConfirmModal, Toast, Tabs,
+│                        #   StripEffects (effect settings rendered from info.strip_effects)
 ├── public/              # portal.html + style.css (shared design; copied then minified)
 ├── scripts/build-static.mjs  # minifies portal.html (placeholders kept) + style.css
 └── vite.config.ts       # outDir ../data/www, single app.js, REST proxy for `npm run dev`
@@ -185,7 +219,7 @@ platformio.ini        # 12 firmware environments + [env:native] - see table belo
 |---|---|
 | `BOARD_<NAME>` (e.g. `BOARD_D1_MINI_OLED`) | Selects the per-board header in `src/boards/` — see Gotcha #3 |
 | `ESP8266` / `ESP32` | Platform — set automatically by PlatformIO based on `platform =` |
-| `FEATURE_DMX_PORT` / `FEATURE_SERVO` / `FEATURE_DIMMER` / `FEATURE_OLED` | Always-defined 0/1 flags from `src/boards/features.h`, derived from `BOARD_<NAME>` — gate the DMX port, servo, dimmer, and OLED modules — see Gotcha #4 |
+| `FEATURE_DMX_PORT` / `FEATURE_SERVO` / `FEATURE_DIMMER` / `FEATURE_OLED` / `FEATURE_STRIP` | Always-defined 0/1 flags from `src/boards/features.h`, derived from `BOARD_<NAME>` — gate the DMX port, servo, dimmer, OLED and LED-strip modules — see Gotcha #4 |
 | `DISABLE_OTA` | Strips ElegantOTA from the build |
 | `ELEGANTOTA_USE_ASYNC_WEBSERVER=1` | Set on most envs so ElegantOTA uses AsyncWebServer mode |
 
@@ -218,15 +252,19 @@ void App::loop() {
   config.applyPendingUpdate();      // apply any config staged by POST /config (B11)
   button.check();
   artnet.loop();                    // parses incoming Art-Net UDP
-  for (...) devices[i]->tick();
+  serviceDevices(true);             // default preset on silence + devices[i]->tick()
   ElegantOTA.loop();
-  connect.loop();                   // non-blocking WiFi reconnect check every 1s
+  connect.loop();                   // non-blocking WiFi check every 1s; forced reconnect <= every 15s
   platform::mdnsLoop();             // MDNS.update() on ESP8266; no-op on ESP32
   statusDisplay->loop();            // #if FEATURE_OLED
 }
 ```
 
-**Art-Net dispatch** (`src/net/artnetService.cpp`, `ArtnetService::init`'s `subscribeArtDmxUniverse` lambda): for each configured device, the incoming frame is sliced to that device's channel range — `start = device->firstChannel() - 1`, `len = min(device->channelCount(), size - start)` — and `device->onDmx(universe, data + start, len)` is called once with that slice (skipped if `start >= size` or `len == 0`). `Device::onDmx`'s default implementation (§6) does the change-detect `get()`/`set()` loop relative to `firstChannel()`; `DmxRepeater` overrides `onDmx` directly for a bulk `writeFrame`.
+**Default DMX preset** (`src/core/dmxPreset.h`, `src/core/presetFallback.h`, `src/presetStore.{h,cpp}`, `App::serviceDevices()`): a sparse channel→value map (`GET/POST /preset`, stored in `/config/preset.json`, applied live) sent to the devices through the same `ArtnetService::dispatch()` path as a real frame, whenever Art-Net is silent: from boot until the first frame and after `DMX_SILENCE_TIMEOUT`. Before the first frame every device gets it; afterwards only devices with `blackout` enabled (the preset replaces their blackout). **`serviceDevices()` also runs from `connect.connect()`'s idle callback**, so devices tick and the preset applies while WiFi is still connecting or the portal is up — `Device::tickBeforeNetwork()` returns `false` for `LedStrip`, whose NeoPixelBus DMA must not start during WiFi bring-up (it still receives `set()`).
+
+**Art-Net receive: drain + coalesce** (`src/net/artnetService.cpp` `ArtnetService::loop()`, logic in `src/core/artnetCoalescer.h`, tested in `test/test_artnetcoalescer/`): the ArtNet library's `parse()` reads exactly **one** datagram, so calling it once per `App::loop()` let the UDP receive queue back up and every frame go stale by queue-depth × loop-time (lights lagging hundreds of ms, never catching up while traffic continued). `loop()` now calls `parse()` repeatedly via `core::drainPackets()` until it returns `NoPacket`, capped at 32 datagrams **and** 4 ms (`core::ArtnetDrainLimits`); `ParseFailed`/`Unsupported`/ArtPoll results keep draining (ArtPollReply still works). The `subscribeArtDmxUniverse` lambda only copies the frame into `core::ArtnetCoalescer` (zero-padded 512-byte buffer, `size < 2` ignored, receive time = `lastFrameMs()`) and marks it pending; after the drain, the newest pending frame is `dispatch()`ed **once** — older ones are dropped on purpose (DMX is state, not events). **Don't move `dispatch()` back into the callback.** Counters (`packets/frames/dispatched/coalesced/maxDrain`) surface as `info.artnet_*` in `GET /status`/`GET /config` (contract 2.4.0). The library's own logger is the no-op `NoPrint` by default — never `setLogger(&Serial)` in a release build (~1 ms per packet at 115200 baud).
+
+**Art-Net dispatch** (`src/net/artnetService.cpp`, `ArtnetService::dispatch`, called from `ArtnetService::loop()` once per pass with the newest coalesced frame): for each configured device, the incoming frame is sliced to that device's channel range — `start = device->firstChannel() - 1`, `len = min(device->channelCount(), size - start)` — and `device->onDmx(universe, data + start, len)` is called once with that slice (skipped if `start >= size` or `len == 0`). `Device::onDmx`'s default implementation (§6) does the change-detect `get()`/`set()` loop relative to `firstChannel()`; `DmxRepeater` overrides `onDmx` directly for a bulk `writeFrame`.
 
 **ESP32 core-1 DMX repeater task** (only spun up when a `Repeater` device is configured): `DmxPort::init()` (`dmx32.cpp`) creates a FreeRTOS task pinned to core 1 that continuously transmits the 512-channel DMX buffer via `esp_dmx` every ~40ms. `DmxRepeater::onDmx()` writes incoming Art-Net data into that buffer via `DmxPort::write()`, which is mutex-protected against the sender task. Core 0 keeps running everything else (WiFi, Art-Net receive, web server, main loop). See Gotcha #5 for the concurrency rules.
 
@@ -252,7 +290,7 @@ void setBlackout(bool enabled);       // sets blackoutOnSilence
 
 The default `tick()` blacks out the device (`set(channel, 0)`) if `frame()` hasn't been called in `DMX_SILENCE_TIMEOUT` (5000ms) — unless `manualOverride` is set (by `flip()`, until the next real `frame()`) or `blackoutOnSilence` is `false` (set via `setBlackout()`, wired from the per-device `"blackout"` config flag, default `true`) — see Gotcha #10. The default `onDmx()` does a relative change-detect loop: for `i in [0, min(len, channelCount()))`, channel `firstChannel() + i` gets `set()` if `data[i] != get()`.
 
-**The four concrete types:**
+**The six concrete types:**
 
 | Type (config) | Class | File | What it does |
 |---|---|---|---|
@@ -260,15 +298,26 @@ The default `tick()` blacks out the device (`set(channel, 0)`) if `frame()` hasn
 | `DIMMER` | `PwmDimmer` | `device/dimmer.h`/`.cpp` | Two DMX channels (`channel`, `channel+1`): PWM dimming on a pin via `core::DimmerLogic`, plus strobe-speed control on the second channel |
 | `SERVO` | `DmxServo` | `device/dmxServo.h` | Maps DMX 0–255 to servo pulse width (500–2500µs) via `getAngleValue()` |
 | `REPEATER` | `DmxRepeater` | `device/repeater.h` | Overrides `onDmx` directly: bulk-writes the full 512-byte Art-Net frame to a physical DMX512 line via `DmxPort::writeFrame`. Universe is currently ignored (README TODO) |
+| `STRIP` | `LedStrip` | `device/strip.h`/`.cpp` | One channel selects an effect from `core::strip` (`0` = off, unassigned = off); `length`/`colorOrder`/`pin`/`effects` config. Frame timer ~54 ms via `tick()`. `#if FEATURE_STRIP` gated. Details: `docs/STRIP_EFFECTS.md` |
+| `DMX_EFFECT` | `DmxEffectDevice` | `device/dmxEffect.h` | One input channel selects an effect from `core::dmxfx` (`0`/unassigned = off), rendered every ~20 ms into the shared `DmxPort` (the REPEATER's port/buffer) via `write()`; `DmxPort::refresh()` throttles the frame send to once per 40 ms across all of them. Several can coexist; any REPEATER disables them all (`validateDmxEffects`). `#if FEATURE_DMX_PORT` gated. Details: `docs/DMX_EFFECTS.md` |
 
-`"BINARY"`/`"RELAY"` (alias) → `Relay`, `"DIMMER"` → `Dimmer`, `"SERVO"` → `Servo`, `"REPEATER"` → `Repeater` — `core::fromWireString`/`toWireString` (`src/core/dmxTypes.h`) own this mapping; `Relay` always serializes back out as `"BINARY"` (compat contract).
+`"BINARY"`/`"RELAY"` (alias) → `Relay`, `"DIMMER"` → `Dimmer`, `"SERVO"` → `Servo`, `"REPEATER"` → `Repeater`, `"STRIP"` → `LedStrip`, `"DMX_EFFECT"` → `DmxEffectDevice` — `core::fromWireString`/`toWireString` (`src/core/dmxTypes.h`) own this mapping; `Relay` always serializes back out as `"BINARY"` (compat contract).
 
-**Adding a new device type** (README's TODO lists "NeoPixel strip" and "single-channel Dimmer" as open items — this is a likely future task):
+**Adding a new device type** (README's TODO lists "single-channel Dimmer" as an open item — this is a likely future task):
 1. Add an enum value to `core::DmxType` in `src/core/dmxTypes.h`, plus its `toWireString`/`fromWireString` mapping (and a native test in `test/test_dmxtypes/`)
 2. Implement a class extending `Device` (header-only or `.h`/`.cpp`, following the existing patterns)
 3. Add a `case` to the `switch (cfg.type)` in `app::makeDevice` (`src/app/deviceFactory.cpp`), returning `std::make_unique<YourDevice>(...)`
 4. If it needs Servo/SPI/Wire/extra flash, wrap that `case` (and the corresponding `#include`) in the matching `#if FEATURE_*` (Gotcha #4)
 5. Surface it in the config web UI: add the wire string to the `DmxType` union in `web/src/types.ts` and to the `TYPES` array (and any type-specific fields) in `web/src/components/DeviceCard.tsx`, then `npm run build` + commit `data/www/` (Gotcha #13)
+
+**Adding a new strip effect** (plugin; no device, factory or web UI edits needed — the SPA renders settings from `info.strip_effects`):
+1. Add a header in `src/core/strip/` with the effect class and a `ParamDesc` table (copy `fireEffect.h`). Keep it platform-free: no Arduino, no `millis()`; take the RNG injected.
+2. Pick the **next free DMX value** (after the highest in `effectRegistry.h`). DMX values and ids are a permanent wire contract (`docs/API_UX_DESIGN.md` §6.5) — never renumber or reuse.
+3. Add one line to `kEffects` in `src/core/strip/effectRegistry.h`, in ascending `dmxValue` order.
+4. Extend the golden test in `test/test_stripeffects` to pin the new `value`/`id` and add a frame snapshot for it.
+5. Update `docs/STRIP_EFFECTS.md` (DMX value table, effect section, parameters) and the contract doc's `strip_effects` example if it lists values.
+
+**Adding a new DMX effect** — same plugin pattern, in `src/core/dmxfx/` (the SPA renders settings from `info.dmx_effects`): add a header with the effect class + `ParamDesc` table (copy `blinkEffect.h`; `render(elapsedMs, out, rng)` is time-based, randomness only from the injected `rng`, and writes only its own channels via `out.set()` — the controller zeroes whatever it wrote when it stops), take the next free value in `src/core/dmxfx/effectRegistry.h` (numbered independently of strip effects, equally permanent), pin it in `test/test_dmxfx`, and update `docs/DMX_EFFECTS.md`.
 
 ## 7. Configuration System
 
@@ -280,8 +329,8 @@ The default `tick()` blacks out the device (`set(channel, 0)`) if `frame()` hasn
 - `HardwareConfig` (`hw`) has additive `bool authEnabled = false`, `std::string authUser`, `std::string authPass` fields (R5 compat: configs without these keys parse with auth disabled) — see "HTTP basic-auth" below.
 - `HardwareConfig` (`hw`) also has an additive `bool wifiPowerSave = false` field: `false` (default, incl. configs predating the key) disables WiFi modem-sleep so the radio stays awake, cutting Art-Net receive latency/jitter (the dominant factor in keeping multiple WiFi nodes in sync) at ~20-40mA extra; `true` re-enables modem sleep. `Connect::applyPowerSave()` (`connect.cpp`) applies it on every (re)connect via `WiFi.setSleep()` (ESP32) / `WiFi.setSleepMode()` (ESP8266); `App::setup()` passes it as the 2nd arg of `connect.connect(host, wifiPowerSave)`. Takes effect on reboot (the UI's reboot banner covers it).
 - `POST /config` (B11): the async-context handler only `stageUpdate()`s the raw JSON and returns `202 {"status":"pending"}` immediately; `App::loop()`'s `config.applyPendingUpdate()` does the actual `update()`/`save()` on the main task on the next iteration. Use `GET /config` afterward to confirm.
-- REST surface (full spec in README, `src/net/webApi.{h,cpp}`): `GET/POST /config`, `GET /status` (lightweight poll endpoint — the runtime `info` fields plus `_needReboot`, via `Config::needsReboot()`; the web UI polls it every 5 s to clear its reboot banner once the device reboots), `POST /reboot`, `POST /reset-wifi`, `GET /heap`. The `info` block (in both `/config` and `/status`) also carries an `ota` bool — `false` when `DISABLE_OTA` strips ElegantOTA's `/update` (sonoff envs) — which the web UI's System tab uses to show/hide its "Open firmware updater" link. `POST /config` partial updates are supported, but `dmx[]` is index-based so **all** elements must be sent together when updating that array; `_needReboot` (`Config::_dirty`, reset on boot, not persisted) flags pending changes.
-- **HTTP basic-auth** (optional, off by default): if `hw.authEnabled` is `true`, `webApi.cpp`'s `checkAuth()` helper requires HTTP basic-auth (`hw.authUser`/`hw.authPass`) for `POST /config`, `POST /reboot`, `POST /reset-wifi`, and `app/app.cpp` calls `ElegantOTA.setAuth(...)` to also gate `/update`. `GET /config`, `GET /status`, `GET /heap`, and the static web UI stay unauthenticated.
+- REST surface (full spec in README, `src/net/webApi.{h,cpp}`): `GET/POST /config`, `GET /status` (lightweight poll endpoint — the runtime `info` fields plus `_needReboot`, via `Config::needsReboot()`; the web UI polls it every 5 s to clear its reboot banner once the device reboots), `POST /reboot`, `POST /reset-wifi`, `GET /heap`, `GET/POST /preset` (default DMX preset, §5; `POST` auth-gated, `202`/`400`, live), `GET /dmx-input` (last received frame, for the UI's capture). `info` also carries the Art-Net receive diagnostics `artnet_packets` (datagrams read), `artnet_frames` (frames for our universe), `artnet_dispatched` (frames applied — ≤ 1 per loop pass), `artnet_coalesced` (stale frames skipped) and `artnet_max_drain` (most datagrams read in one pass, cap 32) — see §5 "Art-Net receive". The `info` block (in both `/config` and `/status`) also carries an `ota` bool — `false` when `DISABLE_OTA` strips ElegantOTA's `/update` (sonoff envs) — which the web UI's System tab uses to show/hide its "Open firmware updater" link. `POST /config` partial updates are supported, but `dmx[]` is index-based so **all** elements must be sent together when updating that array; `_needReboot` (`Config::_dirty`, reset on boot, not persisted) flags pending changes.
+- **HTTP basic-auth** (optional, off by default): if `hw.authEnabled` is `true`, `webApi.cpp`'s `checkAuth()` helper requires HTTP basic-auth (`hw.authUser`/`hw.authPass`) for `POST /config`, `POST /reboot`, `POST /reset-wifi`, `POST /preset`, and `app/app.cpp` calls `ElegantOTA.setAuth(...)` to also gate `/update`. `GET /config`, `GET /status`, `GET /heap`, and the static web UI stay unauthenticated.
 - **Canonical contract + standing rule (READ BEFORE TOUCHING THE REST API OR WEB UI):** [`docs/API_UX_DESIGN.md`](docs/API_UX_DESIGN.md) is the **authoritative, versioned** spec of the REST API and the configuration SPA's UX (it wins over README/code comments on conflict). Keep the REST API **backwards-compatible on a best-effort basis** — additive only: don't remove/rename/retype an existing field, endpoint, or status code; new fields are optional with safe defaults; keep accepting legacy values (e.g. `BINARY`/`RELAY`, `dhcp` always-true); a genuine breaking change needs a `CONFIG_SCHEMA_VERSION` bump + migration on the `configVersion` hook. **Any** change to an endpoint, the config schema, the `info` fields, the auth model, or the SPA's information architecture / per-section fields / save semantics / visibility rules **MUST**, in the same change, update that doc, bump its semver **contract version**, and add a changelog entry (`Compatible`/`Breaking`) — that's how other agents catch up from any point.
 
 ## 8. Conventions

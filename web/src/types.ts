@@ -1,7 +1,14 @@
 // Mirrors the firmware config schema (src/config.{h,cpp}, src/core/configModel.h,
 // src/core/configCodec.h) and the GET /config / GET /status responses.
 
-export type DmxType = "BINARY" | "DIMMER" | "SERVO" | "REPEATER" | "DISABLED";
+export type DmxType =
+  | "BINARY"
+  | "DIMMER"
+  | "SERVO"
+  | "REPEATER"
+  | "STRIP"
+  | "DMX_EFFECT"
+  | "DISABLED";
 
 export interface Info {
   id: string;
@@ -18,7 +25,47 @@ export interface Info {
   // True when ElegantOTA's /update endpoint is compiled in (false on sonoff
   // boards built with DISABLE_OTA). Optional for older fw that didn't report it.
   ota?: boolean;
+  // LED-strip discovery (absent on builds without strip support).
+  strip_effects?: StripEffectInfo[];
+  // Allowed strip GPIOs (ESP8266); absent = any valid GPIO.
+  strip_pins?: number[];
+  max_strips?: number;
+  // DMX_EFFECT discovery (absent on builds without a DMX port). Same shape as
+  // strip_effects; values are numbered independently of strip effects.
+  dmx_effects?: StripEffectInfo[];
+  // Default DMX preset (GET/POST /preset): number of channels saved, and
+  // whether it's driving the devices right now (no Art-Net). Optional for
+  // older firmware without preset support.
+  preset_channels?: number;
+  preset_active?: boolean;
 }
+
+/** Default DMX preset: DMX channel ("1".."512") -> value (0..255). */
+export type DmxPreset = Record<string, number>;
+
+/** GET /dmx-input: the last Art-Net frame received (non-zero channels). */
+export interface DmxInput {
+  received: boolean;
+  age_ms: number;
+  values: DmxPreset;
+}
+
+export interface StripParamInfo {
+  key: string;
+  label: string;
+  min: number;
+  max: number;
+  default: number;
+}
+
+export interface StripEffectInfo {
+  value: number;
+  id: string;
+  name: string;
+  params: StripParamInfo[];
+}
+
+export type ColorOrder = "RGB" | "RBG" | "GRB" | "GBR" | "BRG" | "BGR";
 
 export interface DeviceConfig {
   channel: number;
@@ -29,6 +76,11 @@ export interface DeviceConfig {
   pulse: number;
   threshold: number;
   blackout: boolean;
+  // STRIP only
+  length?: number;
+  colorOrder?: ColorOrder;
+  // STRIP and DMX_EFFECT: per-effect parameter overrides
+  effects?: Record<string, Record<string, number>>;
 }
 
 export interface HardwareConfig {
@@ -56,9 +108,7 @@ export interface FullConfig {
 }
 
 // A section-scoped POST /config body (the firmware merges partial updates).
-export type ConfigPatch = Partial<
-  Pick<FullConfig, "host" | "universe" | "dmx" | "hw">
->;
+export type ConfigPatch = Partial<Pick<FullConfig, "host" | "universe" | "dmx" | "hw">>;
 
 export type Save = (patch: ConfigPatch) => Promise<void>;
 

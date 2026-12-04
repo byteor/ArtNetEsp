@@ -44,6 +44,7 @@ void App::setup()
     delay(100);
 
     config.load();
+    preset.load();
     // NB: the DHCP hostname is applied in Connect (after WiFi.mode(WIFI_STA),
     // before WiFi.begin()) - setting it here, before WiFi is brought up, is
     // unreliable on ESP32. See Connect::applyHostname().
@@ -87,10 +88,15 @@ void App::setup()
         }
         deviceList[i] = devices[i].get();
     }
+    updatePresetFlags();
 
     LOG("Init WiFi...");
     connect.init(&server, &dnsServer, status.get());
-    connect.connect(config.host, config.hardware.wifiPowerSave);
+    // Keep polling the button while connect() blocks, so a long press can
+    // reset WiFi (-> setup portal) even while it's retrying the saved network,
+    // and keep the devices running so the default DMX preset works offline.
+    connect.connect(config.host, config.hardware.wifiPowerSave, [this]()
+                    { button.check(); serviceDevices(false); });
 
     if (config.host.length())
     {
@@ -118,7 +124,7 @@ void App::setup()
     }
 #endif
 
-    webApi::setup(&server, config, &connect);
+    webApi::setup(&server, config, &connect, preset, artnet);
     // WiFi must be connected (connect.connect() above) before server.begin() -
     // otherwise the AsyncWebServer/AsyncTCP stack ends up in a reboot loop.
     server.begin();
@@ -133,9 +139,7 @@ void App::loop()
     config.applyPendingUpdate();
     button.check();
     artnet.loop();
-    for (int i = 0; i < deviceCount; i++)
-        if (devices[i])
-            devices[i]->tick();
+    serviceDevices(true);
 
 #ifndef DISABLE_OTA
     ElegantOTA.loop();
@@ -145,6 +149,37 @@ void App::loop()
 #if FEATURE_OLED
     statusDisplay->loop();
 #endif
+}
+
+void App::updatePresetFlags()
+{
+    const bool hasPreset = !preset.preset().empty();
+    for (int i = 0; i < deviceCount; i++)
+        if (devices[i])
+            devices[i]->setPresetOnSilence(hasPreset);
+}
+
+void App::serviceDevices(bool networkUp)
+{
+    if (preset.applyPending())
+    {
+        updatePresetFlags();
+        presetFallback.presetChanged();
+    }
+    const bool send = presetFallback.update(static_cast<uint32_t>(millis()), !preset.preset().empty(),
+                                            artnet.hasReceived(), static_cast<uint32_t>(artnet.lastFrameMs()));
+    preset.setActive(presetFallback.active());
+    if (send)
+    {
+        const bool all = presetFallback.applyToAllDevices();
+        LOG(all ? F("No Art-Net yet - applying default DMX preset")
+                : F("No Art-Net - applying default DMX preset to blackout devices"));
+        ArtnetService::dispatch(deviceList, deviceCount, config.universe, preset.preset().frame(),
+                                core::DMX_CHANNELS, !all);
+    }
+    for (int i = 0; i < deviceCount; i++)
+        if (devices[i] && (networkUp || devices[i]->tickBeforeNetwork()))
+            devices[i]->tick();
 }
 
 // cppcheck-suppress shadowMember  // signature fixed by AceButton's IEventHandler::handleEvent

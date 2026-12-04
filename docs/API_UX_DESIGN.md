@@ -1,6 +1,6 @@
 # ArtNetEsp — REST API & UI Design Contract
 
-**Contract version: 2.0.0** · Last updated: 2026-07-16 · Applies to firmware 2026.2.x
+**Contract version: 2.4.0** · Last updated: 2026-12-04 · Applies to firmware 2026.2.x
 
 ## 1. Purpose & authority
 
@@ -105,8 +105,8 @@ Optional HTTP **Basic** auth, off by default, gated by `hw.authEnabled`
 
 | Route | Auth required when `authEnabled` |
 |---|---|
-| `POST /config`, `POST /reboot`, `POST /reset-wifi`, `/update` (OTA) | **Yes** |
-| `GET /config`, `GET /status`, `GET /heap`, static UI (`/`, `/app.js`, …) | No |
+| `POST /config`, `POST /reboot`, `POST /reset-wifi`, `POST /preset`, `/update` (OTA) | **Yes** |
+| `GET /config`, `GET /status`, `GET /heap`, `GET /preset`, `GET /dmx-input`, static UI (`/`, `/app.js`, …) | No |
 
 When required and missing/wrong, the server replies **`401`** with a
 `WWW-Authenticate` challenge. Same-origin browser `fetch` lets the browser handle
@@ -122,6 +122,9 @@ the challenge; an API client should send an `Authorization: Basic …` header.
 | POST | `/reboot` | yes | `200` `{"reboot":"OK"}` | Device restarts ~200 ms after replying. |
 | POST | `/reset-wifi` | yes | `200` `{"reset":"OK"}` | Clears saved WiFi and reboots into the captive portal. |
 | GET | `/heap` | no | `200` `text/plain` | Free-heap bytes as a decimal string. |
+| GET | `/preset` | no | `200` JSON | The default DMX preset (§5.6), `{}` when none. |
+| POST | `/preset` | yes | **`202`** `{"status":"pending"}` | Replaces the whole preset (`{}` clears it); validated synchronously, applied + persisted on the next main-loop iteration, **live (no reboot)**. `400 {"error":"<reason>"}` if invalid. |
+| GET | `/dmx-input` | no | `200` JSON | Last Art-Net frame received on the node's universe: `{"received": bool, "age_ms": int, "values": {"<channel>": <value>}}` (non-zero channels only; `received:false` + empty `values` before the first frame). For "capture as preset". |
 | any | `/update` | yes* | ElegantOTA UI/API | **Present only when `info.ota === true`** (compiled out via `DISABLE_OTA` on sonoff builds). *Auth-gated only when `authEnabled`. |
 
 ### 5.4 `POST /config` semantics (read carefully)
@@ -151,6 +154,29 @@ the challenge; an API client should send an `Authorization: Basic …` header.
 | `401` | (challenge) | Auth required/failed on a mutating route. |
 | `404` | `Not found` | Unknown route. |
 | `413` | `{"error":"update too large"}` | `POST /config` body exceeded `CONFIG_BUFFER_SIZE`. |
+| `400` | `{"error":"<reason>"}` | `POST /preset` body invalid (§5.6). |
+
+### 5.6 Default DMX preset
+
+A sparse map of DMX channel → value that the device feeds to its devices **as if
+a console had sent it** whenever no Art-Net is coming in. Stored separately from
+the config (`/config/preset.json`), so it has its own endpoints and never needs a
+reboot.
+
+- **Format:** a JSON object `{"<channel>": <value>, ...}`, e.g. `{"1": 33, "2": 11}`.
+  Keys are decimal channel numbers `"1"`–`"512"` (digits only, no leading zeros);
+  values are integers `0`–`255`. Channels not listed are `0`. `{}` = no preset.
+  Any invalid entry rejects the whole body with `400` (the stored preset is kept).
+  `GET /preset` returns the listed channels in ascending order.
+- **When it applies:** while a preset exists and Art-Net is silent — from boot
+  until the first Art-Net frame on the node's universe (including while WiFi is
+  still connecting or the setup portal is up), and again after **5 s** without a
+  frame. The next frame hands control back to the console immediately.
+- **Which devices:** before the first frame since boot, every device. After a
+  console has been heard, only devices with `blackout: true` get the preset (it
+  replaces their blackout); devices with `blackout: false` keep holding their
+  last value. With no preset, blackout behaves exactly as before.
+- **Live changes:** a preset saved or cleared while it's active is re-sent at once.
 
 ## 6. Config JSON schema
 
@@ -190,14 +216,34 @@ macros), not fixed constants.
 
 | Key | Type | Default | Used by types | Notes |
 |---|---|---|---|---|
-| `channel` | int | `0` | all | Start DMX channel. UI range **1–512**. |
+| `channel` | int | `0` | all | Start DMX channel (DMX_EFFECT: its single effect-select input channel). UI range **1–512**. |
 | `type` | enum string | `DISABLED` | — | See §6.4. |
-| `pin` | int | board | BINARY, DIMMER, SERVO | Output GPIO. |
+| `pin` | int | board (STRIP on ESP8266: `3`) | BINARY, DIMMER, SERVO, STRIP | Output GPIO. For STRIP see the validation rules below. |
 | `level` | `"HIGH"`/`"LOW"` | `"LOW"` | BINARY, DIMMER | Active level. Any value other than (case-insensitive) `"high"` reads as `LOW`. |
 | `threshold` | int | `127` | BINARY | On/off threshold, `0–255`. |
 | `pulse` | int | `10` | DIMMER | Strobe pulse length. |
 | `multiplier` | int | `1` | DIMMER | Strobe period multiplier. |
 | `blackout` | bool | `true` | all (except DISABLED in UI) | Black out this device on DMX-signal loss (~5 s). |
+| `length` | int | `60` | STRIP | LED count; clamped to `1–300` on input. Always serialized. |
+| `colorOrder` | string | `"GRB"` | STRIP | One of `RGB`,`RBG`,`GRB`,`GBR`,`BRG`,`BGR`; missing/unknown reads as `GRB`. Always serialized. |
+| `effects` | object | omitted | STRIP, DMX_EFFECT | Per-effect parameter overrides `{ "<effectId>": { "<paramKey>": <int> } }` (e.g. `{"fire":{"sparking":60}}`). Integer values only (others are ignored); serialized only when non-empty. Values are clamped to each parameter's range at use time. |
+
+**STRIP validation (server-side, on every config parse).** A STRIP entry that
+breaks a rule is silently downgraded to `DISABLED` (the rest of the config is
+kept): (1) more strips than the chip allows (ESP8266 1, ESP32 8, ESP32-S2/S3 4);
+(2) ESP8266: `pin` not in {1,2,3} (a STRIP without `pin` gets `3`); other chips:
+`pin` not an output-capable, non-flash/PSRAM GPIO (ESP32: 0-5, 12-19, 21-23, 25-27,
+32-33; S2: 0-21, 33-45; S3: 0-21, 38-48); (3) `pin` equals `hw.ledPin` or `hw.buttonPin`;
+(4) `pin` equals the pin of another enabled pin-driving device (REPEATER and
+DMX_EFFECT have no pin; for two strips the later one loses); (5) ESP8266: `pin` 2
+while a REPEATER or DMX_EFFECT is configured (both own the DMX UART, TX = GPIO2).
+Boards without strip support (Sonoff) also downgrade STRIP to `DISABLED`.
+
+**DMX_EFFECT validation (server-side).** If any REPEATER is configured, every
+DMX_EFFECT entry is downgraded to `DISABLED` (the REPEATER owns the DMX output).
+Any number of DMX_EFFECT entries may coexist - they share one DMX output and each
+writes only its own effect's channels. Boards without a DMX port (Sonoff) also
+downgrade DMX_EFFECT to `DISABLED`.
 
 Fields not used by a given `type` are still stored/round-tripped; the UI simply
 hides them.
@@ -210,6 +256,8 @@ hides them.
 | `DIMMER` | PWM dimmer (2 channels: level + strobe) | |
 | `SERVO` | DMX→servo pulse-width | |
 | `REPEATER` | Art-Net→DMX512 gateway (full universe) | |
+| `STRIP` | Addressable LED strip with built-in effects | Uses `length`, `colorOrder`, `effects`, `pin`. |
+| `DMX_EFFECT` | Built-in effects rendered onto the DMX512 output | Uses `channel` (input: its value selects the effect, `0` = off), `effects`, `blackout`. Shares the REPEATER's DMX port; can't coexist with a REPEATER. |
 | `DISABLED` | No output | Unrecognized values map here. |
 
 ### 6.5 `info` object (output-only)
@@ -230,6 +278,17 @@ Populated fresh per request. Nested under `info` in `GET /config`; the **body** 
 | `free_heap` | int | Free heap bytes. |
 | `dmx_dropped_writes` | int | DMX-port writes dropped on lock timeout since boot. **Optional** — absent on builds without a DMX port (sonoff) and on firmware < 2026.2 w/ contract < 2.0.0. |
 | `ota` | bool | Whether OTA `/update` is compiled in. UI hides the OTA link when `false`. |
+| `strip_effects` | array | **Optional** (absent on builds without strip support, e.g. sonoff). Effect catalogue in registry order: `{value, id, name, params:[{key,label,min,max,default}]}`. `value` is the DMX effect-select value; `id` is the key used in `dmx[].effects`. The web UI renders effect settings from this. |
+| `strip_pins` | int[] | **Optional.** Allowed STRIP GPIOs where restricted (ESP8266: `[3,2,1]`). Omitted on the ESP32 family (see the per-chip ranges in the validation rules). |
+| `max_strips` | int | **Optional.** Max STRIP devices on this chip (ESP8266 1). Present with `strip_effects`. |
+| `preset_channels` | int | **Optional** (firmware with preset support). Number of channels in the default DMX preset (§5.6); `0` = none. |
+| `preset_active` | bool | **Optional.** `true` while the default preset is driving the devices (no Art-Net). |
+| `dmx_effects` | array | **Optional** (absent on builds without a DMX port, e.g. sonoff). DMX_EFFECT catalogue, same shape as `strip_effects`. Its `value`s are numbered **independently** of strip effects and are equally permanent (never renumbered or reused). |
+| `artnet_packets` | int | **Optional** (firmware with contract ≥ 2.4.0). Art-Net/UDP datagrams read since boot (any opcode, any universe, incl. ArtPoll and non-Art-Net). |
+| `artnet_frames` | int | **Optional.** ArtDmx frames for the configured universe received since boot. |
+| `artnet_dispatched` | int | **Optional.** Frames actually sent to the devices. At most one per main-loop pass: the newest frame received in that pass. |
+| `artnet_coalesced` | int | **Optional.** Frames dropped because a newer one arrived in the same loop pass (`artnet_frames` − `artnet_dispatched`, ± one pending). Growth here is normal under load; it means the node is skipping stale frames instead of lagging behind. |
+| `artnet_max_drain` | int | **Optional.** Most datagrams read in a single loop pass since boot (capped at 32). Values near the cap mean the receive queue backed up. |
 
 ## 7. UI / UX specification (configuration SPA)
 
@@ -246,8 +305,8 @@ identical UX with any framework.
    **`<host>.local` as a hyperlink** to `http://<host>.local/` (a muted "—" when
    `host` is empty). No version or "Configuration" text here.
 3. **Status line**: `Up <uptime> · <KB> free[ · <rssi> dBm]` (rssi omitted if 0).
-4. **Tabs**: `General` · `Devices` · `System`. A tab shows a small **dot**
-   when that section has unsaved edits.
+4. **Tabs**: `General` · `Devices` · `Preset` · `System`. A tab shows a small
+   **dot** when that section has unsaved edits (not tracked for `Preset`).
 5. **Active section body** (per §7.3).
 6. **Footer**: three tiles — `info.id`/chip, `info.ssid`/"Network",
    `info.version`/"Firmware".
@@ -302,6 +361,51 @@ identical UX with any framework.
   | Strobe pulse (≥0) | `pulse` | DIMMER |
   | Strobe multiplier (≥1) | `multiplier` | DIMMER |
   | "Blackout on DMX signal loss" (checkbox) | `blackout` | all except DISABLED |
+  | LED count (number 1–300, default 60) | `length` | STRIP |
+  | Colour order (select RGB/RBG/GRB/GBR/BRG/BGR, default GRB) | `colorOrder` | STRIP |
+  | Effect settings (collapsible group) | `effects` | STRIP, DMX_EFFECT |
+
+  **STRIP rules.** `STRIP` appears in the Type select only when
+  `info.strip_effects` is present. The GPIO pin is a `<select>` of
+  `info.strip_pins` when present (switching a card to STRIP sets the pin to
+  `strip_pins[0]`), otherwise a number input.
+  The `STRIP` type option is disabled on other cards once `info.max_strips`
+  STRIP devices exist; a warning is shown if the list already exceeds it.
+  The **Effect settings** group has one sub-section per `strip_effects` entry,
+  headed *"<name> — DMX value <value>"*, with one number input per param
+  (`min`/`max` from the descriptor, placeholder = `default`). On edit, only
+  values that differ from the default are kept in `effects`; empty effect
+  objects are dropped (and `effects` is omitted when empty).
+
+  **DMX_EFFECT rules.** `DMX_EFFECT` appears in the Type select only when
+  `info.dmx_effects` is present. Its channel field is labelled *"Input
+  channel"*; it has no GPIO/level fields. Its **Effect settings** group is the
+  same component as STRIP's, driven by `info.dmx_effects`. When the list holds
+  both a REPEATER and a DMX_EFFECT, a section warning says the firmware will
+  disable the DMX_EFFECT devices.
+
+**Preset** → `GET`/`POST /preset` (§5.6), independent of the config `draft`
+
+- Loads `GET /preset` on mount; the section stays mounted (hidden) across tab
+  switches so unsaved rows survive. Load error → warning (*"This firmware may not
+  support presets"*) + **Retry**.
+- Hint explains when the preset applies (power-on until the first packet, also
+  while WiFi is down, and after 5 s of silence; unlisted channels 0; devices with
+  blackout off keep their last value once a console was heard; no reboot).
+- Status line: *"No preset saved — devices black out on DMX silence as usual."* /
+  *"Active now: no Art-Net is coming in."* (`info.preset_active`) / *"Standing by:
+  live Art-Net is in control."*
+- Rows of **DMX channel** (1–512) + **Value (0–255)** + remove ✕, sorted by
+  channel on load. Client-side validation (range, integers, no duplicate
+  channels) shows the first error and disables Save.
+- **+ Add channel** (next channel after the highest listed) and **Capture current
+  input** (`GET /dmx-input` → replaces the rows with the last frame's non-zero
+  channels, toast *"Captured N non-zero channels — review, then Save"*; toast
+  error when `received` is false). Capture doesn't save by itself.
+- **Save preset** (*"Save preset"*/*"Saved"*) → `POST /preset` with all rows, then
+  re-`GET /preset`; toast *"Preset saved"* or the server's `error` text.
+  **Clear preset** (danger confirm modal *"Clear the default preset?"*) →
+  `POST /preset {}`; toast *"Preset cleared"*.
 
 **System** → three groups:
 
@@ -340,6 +444,7 @@ identical UX with any framework.
 | Concern | Files |
 |---|---|
 | REST endpoints, auth, `info` | `src/net/webApi.cpp` |
+| Default preset (format, when it applies, storage) | `src/core/dmxPreset.h`, `src/core/presetFallback.h`, `src/presetStore.{h,cpp}`, `src/app/app.cpp` (`serviceDevices`) |
 | Config envelope (load/save/update/stage) | `src/config.cpp`, `src/config.h` |
 | Config model + JSON codec | `src/core/configModel.h`, `src/core/configCodec.h` |
 | Device-type enum + wire strings | `src/core/dmxTypes.h` |
@@ -363,6 +468,44 @@ identical UX with any framework.
 
 > Append-only, newest first. One entry per contract-version bump. Tag each
 > `Compatible` or `Breaking`. See §4 for when an entry is required.
+
+### 2.4.0 — 2026-12-04 — `Compatible`
+
+- New optional `info` keys `artnet_packets`, `artnet_frames`,
+  `artnet_dispatched`, `artnet_coalesced`, `artnet_max_drain` (§6.5):
+  Art-Net receive diagnostics. Firmware now drains the UDP queue every loop
+  pass and applies only the newest frame. No other change to endpoints,
+  schema or the SPA.
+
+### 2.3.0 — 2026-11-29 — `Compatible`
+
+- **Default DMX preset** (§5.6): new endpoints `GET /preset`, `POST /preset`
+  (auth-gated, `202`/`400`, live, no reboot) and `GET /dmx-input`; new optional
+  `info` keys `preset_channels`, `preset_active` (§6.5). With no preset saved,
+  behaviour is unchanged.
+- SPA: new `Preset` tab (§7.1, §7.3).
+
+### 2.2.0 — 2026-11-25 — `Compatible`
+
+- **New device type `DMX_EFFECT`** (built-in effects rendered onto the DMX512
+  output) in §6.4; its effect parameters reuse `dmx[].effects` (§6.3). Disabled
+  server-side when a REPEATER is configured; several may coexist.
+- New optional `info` key `dmx_effects` (§6.5), same shape as `strip_effects`,
+  with its own permanent value numbering (first effect: `blink` = 1).
+- STRIP rule (5) now also applies with a DMX_EFFECT configured (ESP8266 GPIO2).
+- SPA: DMX_EFFECT device card + REPEATER conflict warning (§7.3).
+
+### 2.1.0 — 2026-11-24 — `Compatible`
+
+- **New device type `STRIP`** (addressable LED strip with effects) in §6.4.
+- New optional `dmx[]` keys `length`, `colorOrder`, `effects` (§6.3); old configs
+  parse with defaults (`60`, `GRB`, none). Server-side STRIP pin/count validation
+  downgrades offending entries to `DISABLED`.
+- New optional `info` keys `strip_effects`, `strip_pins`, `max_strips` (§6.5);
+  SPA STRIP device card with discovered effect settings (§7.3). On the ESP32
+  family STRIP pins are limited to output-capable, non-flash/PSRAM GPIOs.
+  Switching a card to STRIP always selects `strip_pins[0]` and the card warns
+  when the pin equals `hw.ledPin`/`hw.buttonPin`.
 
 ### 2.0.0 — 2026-07-16 — `Breaking`
 
