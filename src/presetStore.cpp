@@ -4,10 +4,10 @@
 #include "platform/filesystem.h"
 
 PresetStore::PresetStore()
-{
 #ifdef ESP32
-    _mutex = xSemaphoreCreateMutex();
+    : _mutex(xSemaphoreCreateMutex())
 #endif
+{
 }
 
 void PresetStore::lock()

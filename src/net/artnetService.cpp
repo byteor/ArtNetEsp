@@ -18,17 +18,10 @@ void ArtnetService::init(int universe, const String &shortName, const String &lo
 
     artnet.begin();
 
-    artnet.subscribeArtDmxUniverse(universe, [this](const uint8_t *data, uint16_t size, const ArtDmxMetadata &metadata, const ArtNetRemoteInfo &remote)
-                                   {
-                                       if (size < 2)
-                                           return;
-                                       uint16_t n = size < sizeof(lastData) ? size : sizeof(lastData);
-                                       memcpy(lastData, data, n);
-                                       if (n < sizeof(lastData))
-                                           memset(lastData + n, 0, sizeof(lastData) - n);
-                                       lastFrameAt = millis();
-                                       received = true;
-                                       dispatch(devices, this->devicesCount, this->universe, data, size); });
+    // Only store the frame here - loop() dispatches the newest one after
+    // draining the socket (see core/artnetCoalescer.h).
+    artnet.subscribeArtDmxUniverse(universe, [this](const uint8_t *data, uint16_t size, const ArtDmxMetadata &, const ArtNetRemoteInfo &)
+                                   { coalescer.onFrame(data, size, static_cast<uint32_t>(millis())); });
 }
 
 void ArtnetService::dispatch(Device **devices, uint8_t count, uint32_t universe, const uint8_t *data, uint16_t size,
@@ -57,7 +50,18 @@ void ArtnetService::dispatch(Device **devices, uint8_t count, uint32_t universe,
 
 void ArtnetService::loop()
 {
-    artnet.parse();
+    // Drain everything queued (bounded by packet count and time), so frames
+    // can't pile up in the UDP receive queue and go stale. parse() also
+    // answers ArtPoll and skips non-Art-Net datagrams; only NoPacket stops.
+    const uint16_t read = core::drainPackets([this]()
+                                             { return artnet.parse() != art_net::OpCode::NoPacket; },
+                                             []()
+                                             { return static_cast<uint32_t>(micros()); },
+                                             drainLimits);
+    coalescer.recordDrain(read);
+    uint16_t size = 0;
+    if (coalescer.takePending(size))
+        dispatch(devices, devicesCount, universe, coalescer.frame(), size);
 }
 
 void ArtnetService::stop()

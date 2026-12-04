@@ -53,6 +53,7 @@ bool Connect::tryStationConnect(unsigned long timeoutMs)
     // (or ESPAsyncWiFiManager, before this) wrote (ESP32: begin(ssid, pass)
     // persists; ESP8266: connect() saves explicitly once the new network
     // connects).
+    WiFi.setAutoReconnect(true);
     WiFi.begin();
     applyPowerSave();
 
@@ -406,15 +407,23 @@ void Connect::loop()
             if (wifiConnected)
             {
                 wifiConnected = false;
+                lastReconnectAttempt = millis();
                 LOG(F("WiFi connection lost, reconnecting in background"));
                 status->set(StatusLed::Connecting);
             }
-            // Non-blocking (B12): ask the WiFi stack to retry with the
-            // last-used credentials and return immediately, so loop()
-            // keeps running devices/Art-Net/etc while WiFi is down.
-            // Unlike connect()'s portal path, this never opens the
-            // captive portal - that stays a cold-boot-only behavior.
-            WiFi.reconnect();
+            // Non-blocking (B12). Let the WiFi stack's own auto-reconnect do
+            // the work, and only nudge it every STA_RECONNECT_INTERVAL_MS.
+            // reconnect() is disconnect()+connect(): calling it every tick
+            // (the old 1s REFRESH_INTERVAL) aborted each attempt before the
+            // association + WPA handshake + DHCP could finish, so the node
+            // never came back after an AP reboot. Never opens the portal -
+            // that stays a cold-boot-only behavior.
+            if (millis() - lastReconnectAttempt > STA_RECONNECT_INTERVAL_MS)
+            {
+                lastReconnectAttempt = millis();
+                LOG(F("WiFi still down - retrying"));
+                WiFi.reconnect();
+            }
         }
         else if (!wifiConnected)
         {

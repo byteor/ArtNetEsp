@@ -47,7 +47,8 @@ static void effectsToJson(JsonArray fx, const Info *list, size_t count)
 namespace
 {
 Ticker apiTicker;
-PresetStore *presetStore = nullptr; // set in setup(), for fillInfo()
+PresetStore *presetStore = nullptr;           // set in setup(), for fillInfo()
+const ArtnetService *artnetService = nullptr; // set in setup(), for fillInfo()
 
 void sendJson(AsyncWebServerRequest *request, int code, JsonDocument &doc)
 {
@@ -133,6 +134,18 @@ void fillInfo(JsonObject info)
         info["preset_active"] = presetStore->active();
     }
     info["free_heap"] = ESP.getFreeHeap();
+    if (artnetService)
+    {
+        // Additive (contract 2.4.0): Art-Net receive diagnostics since boot.
+        // Read from the web task without a lock - each counter is a single
+        // aligned word, at worst one increment behind.
+        const core::ArtnetCoalescer &st = artnetService->stats();
+        info["artnet_packets"] = st.packets();
+        info["artnet_frames"] = st.frames();
+        info["artnet_dispatched"] = st.dispatched();
+        info["artnet_coalesced"] = st.coalesced();
+        info["artnet_max_drain"] = st.maxDrain();
+    }
 #if FEATURE_DMX_PORT
     // Additive (contract 2.0.0): DmxPort writes dropped on mutex timeout -
     // makes Gotcha #5's silent-drop behavior observable.
@@ -170,6 +183,7 @@ void fillInfo(JsonObject info)
 void setup(AsyncWebServer *server, art::Config &config, Connect *connect, PresetStore &preset, ArtnetService &artnet)
 {
     presetStore = &preset;
+    artnetService = &artnet;
 
     // Runs before every handler on this server - including ElegantOTA's
     // /update, which app.cpp registered on the same server instance.

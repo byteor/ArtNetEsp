@@ -264,7 +264,7 @@ A WiFi reset (long press or `POST /reset-wifi`) erases the saved network and reb
 
 The portal's network list is scanned once when the portal starts; tap the Rescan (↻) button to refresh it (phones may briefly drop off the setup network during a rescan, as the single radio leaves its channel to scan).
 
-WiFi connection is constantly being checked every second. If connection is lost _after_ startup, the device keeps running - DMX devices, Art-Net, the web UI/API, etc. are unaffected - and a non-blocking reconnect to the last-known network is attempted every second in the background. The Captive Portal is **not** re-opened for a runtime disconnect; only a fresh boot falls back to it, as described above.
+WiFi connection is constantly being checked every second. If connection is lost _after_ startup, the device keeps running - DMX devices, Art-Net, the web UI/API, etc. are unaffected - and the WiFi stack's auto-reconnect retries the last-known network in the background, with a forced fresh reconnect at most every 15 seconds (so each attempt has time to finish association, WPA handshake and DHCP - e.g. after the access point reboots). The Captive Portal is **not** re-opened for a runtime disconnect; only a fresh boot falls back to it, as described above.
 
 ## Web UI
 
@@ -387,10 +387,25 @@ Response example:
     "rssi": -47,
     "uptime": 123456,
     "free_heap": 47820,
+    "artnet_packets": 18234,
+    "artnet_frames": 18190,
+    "artnet_dispatched": 17012,
+    "artnet_coalesced": 1178,
+    "artnet_max_drain": 6,
     "ota": true,
     "_needReboot": false
 }
 ```
+
+Art-Net receive diagnostics (counters since boot):
+
+| Field | Meaning |
+|---|---|
+| `artnet_packets` | UDP datagrams read from the Art-Net socket (any opcode or universe, incl. ArtPoll) |
+| `artnet_frames` | ArtDmx frames received for the configured universe |
+| `artnet_dispatched` | Frames applied to the devices - at most one per main-loop pass, always the newest |
+| `artnet_coalesced` | Frames skipped because a newer one arrived in the same pass (stale frames dropped instead of queued) |
+| `artnet_max_drain` | Most datagrams read in one loop pass (capped at 32); values near the cap mean the receive queue backed up |
 
 ### POST /config
 
@@ -568,6 +583,8 @@ A large internal refactor (the `big-refactor` branch) plus a new configuration w
 - **Optional HTTP basic-auth** for config / reboot / reset-wifi / OTA.
 - **Per-device "blackout on DMX signal loss"** option (DMX-timeout blackout is now configurable).
 - Repeater on ESP32 actually works (DMX sender on Core 1); tested on ESP32, ESP32-S3.
+- **Fixed Art-Net receive lag** - the node read only one UDP packet per main-loop pass, so at 40 fps (or with uneven/bursty senders) frames queued up and the lights fell hundreds of ms behind the console. It now drains the queue every pass (up to 32 packets / 4 ms) and applies only the newest frame. New `GET /status` counters (`artnet_packets`, `artnet_frames`, `artnet_dispatched`, `artnet_coalesced`, `artnet_max_drain`) show what's happening.
+- **Fixed: node never rejoined WiFi after an access-point reboot** - the runtime reconnect fired every second, aborting each attempt before it could finish. It now relies on the WiFi stack's auto-reconnect and forces a fresh reconnect at most every 15 s.
 - Source restructured into `app/`/`core/`/`net/`/`platform/` layers with a host-side unit-test suite; web assets built with a Vite/Preact toolchain (see [AGENTS.md](AGENTS.md)).
 
 ### 2025.1
